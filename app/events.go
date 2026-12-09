@@ -41,6 +41,7 @@ type ErrorPayload struct {
 }
 
 type PermissionRequestPayload struct {
+	RunID     string
 	ToolName  string
 	RiskLevel string
 	Input     map[string]any

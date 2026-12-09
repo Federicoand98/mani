@@ -21,7 +21,8 @@ import (
 type DaemonOption func(*daemonOptions)
 
 type daemonOptions struct {
-	insecure bool
+	insecure  bool
+	approvals *Approvals
 }
 
 // Build builds a new Runtime from the given manifest.Spec.
@@ -177,6 +178,14 @@ func AllowInsecureWebhook() DaemonOption {
 	}
 }
 
+// WithApprovals parks the asks of unattended runs in a until someone decides
+// or run.approval_timeout passes. Without it they are DenyUnattended.
+func WithApprovals(a *Approvals) DaemonOption {
+	return func(o *daemonOptions) {
+		o.approvals = a
+	}
+}
+
 func BuildDaemon(rt *Runtime, spec manifest.Spec, opts ...DaemonOption) (*Daemon, error) {
 	var o daemonOptions
 	for _, opt := range opts {
@@ -190,6 +199,8 @@ func BuildDaemon(rt *Runtime, spec manifest.Spec, opts ...DaemonOption) (*Daemon
 
 	d := NewTrigger(rt, q)
 	d.concurrency = spec.Run.Scheduler.Concurrency
+	d.approvals = o.approvals
+	d.approvalWait = spec.Run.ApprovalWait()
 
 	// il backoff arriva dal YAML come stringa: qui lo parsiamo una volta sola
 	r := resolveRetry(spec.Run.Scheduler.Retry)

@@ -93,6 +93,7 @@ func (m *PermissionManager) check(ctx context.Context, toolName string, level co
 
 	respond := make(chan Decision, 1)
 	emit(PermissionRequestPayload{
+		RunID:     runIDFrom(ctx),
 		ToolName:  toolName,
 		RiskLevel: level.String(),
 		Input:     input,

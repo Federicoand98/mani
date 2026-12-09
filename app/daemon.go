@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Federicoand98/mani/internal/scheduler"
@@ -68,6 +69,10 @@ type Daemon struct {
 	maxAttempts int           // tentativi massimi per task
 	backoff     time.Duration // backoff base (esponenziale sui tentativi)
 	state       *triggerState
+	// approvals, when set, parks the asks for approvalWait instead of
+	// denying them as unattended.
+	approvals    *Approvals
+	approvalWait time.Duration
 }
 
 const maxWebhookBody = 64 << 10 // 64KB
@@ -124,6 +129,15 @@ func (d *Daemon) AllowAll() *Daemon {
 }
 
 func (d *Daemon) Run(ctx context.Context) {
+	// before the queue: a task whose ask was left waiting goes to failed,
+	// it must not be put back in pending and run its tools again.
+	if d.approvals != nil {
+		if n, err := d.approvals.Recover(d.rt.agentInfo.Name, d.rt.journal, d.queue); err != nil {
+			slog.Warn("[daemon]: approvals recover failed", "err", err)
+		} else if n > 0 {
+			slog.Info("[daemon]: approvals left by a previous run expired", "n", n)
+		}
+	}
 	if n, err := d.queue.Recover(); err != nil {
 		slog.Warn("[daemon]: queue recover failed", "n", n, "err", err)
 	} else if n > 0 {
@@ -183,13 +197,38 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 
 	var runErr error
 	var cancelled bool
+	var parks sync.WaitGroup
+	var parkStopped atomic.Bool // the daemon stopped while an ask was waiting
+	runIDs := map[string]bool{}
 	for ev := range ch {
 		switch ev.Type {
 		case EventPermissionRequest:
 			p := ev.Payload.(PermissionRequestPayload)
-			if d.policy == PolicyAllow {
+			switch {
+			case d.policy == PolicyAllow:
 				p.Respond <- AllowOnce
-			} else {
+			case d.approvals != nil:
+				// parked here, not in the goroutine, so Withdraw below sees it
+				pk, err := d.approvals.park(Approval{
+					Agent: d.rt.agentInfo.Name, RunID: p.RunID, Task: t,
+					Tool: p.ToolName, Risk: p.RiskLevel, Preview: p.Preview,
+				}, d.approvalWait)
+				if err != nil {
+					slog.Warn("[daemon]: approval not parked, denied", "trigger", t.Trigger, "err", err)
+					p.Respond <- DenyExpired
+					break
+				}
+				runIDs[p.RunID] = true
+				parks.Add(1)
+				go func() {
+					defer parks.Done()
+					dec, err := d.approvals.await(ctx, pk, d.approvalWait)
+					if err != nil {
+						parkStopped.Store(true)
+					}
+					p.Respond <- dec
+				}()
+			default:
 				p.Respond <- DenyUnattended
 			}
 		case EventCancelled:
@@ -199,6 +238,25 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 				runErr = p.Err
 			}
 		}
+	}
+
+	// A run over on its own (max_duration) leaves no ask waiting. Not when the
+	// daemon is stopping: those asks stay on disk for the next Recover.
+	withdrawn := 0
+	if ctx.Err() == nil {
+		for id := range runIDs {
+			withdrawn += d.approvals.Withdraw(id)
+		}
+	}
+	parks.Wait()
+
+	// Stopped, or over, while an ask was waiting: its tools may have run
+	// already, so the task fails instead of running again. After a stop,
+	// Recover reports the ask at the next start.
+	if parkStopped.Load() || withdrawn > 0 {
+		_ = d.queue.Fail(t, "run ended while waiting for approval")
+		slog.Info("[daemon]: task stopped while waiting for approval, failed", "id", t.ID, "trigger", t.Trigger)
+		return
 	}
 
 	// Uno shutdown NON e' un fallimento del task e nemmeno un successo: il task
