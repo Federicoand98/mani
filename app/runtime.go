@@ -44,6 +44,7 @@ type Runtime struct {
 	toolOutputLimit int // bytes a tool result may keep, 0 = no limit; subagents inherit it
 	mcpSessions     []*mcp.Session
 	subagents       map[string]manifest.SubagentSpec
+	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
 	journal         journal.Journal
 	agentInfo       journal.Agent  // who runs, for the journal
 	limitsInfo      journal.Limits // the limits in force, for the journal
@@ -104,8 +105,23 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 
 func (r *Runtime) UsePermissionManager() *Runtime {
 	r.permission = NewPermissionManager()
-	r.agent.AddPreToolUseHook(r.permission.Hook())
+	hook := r.permission.Hook()
+	r.govern(func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 	return r
+}
+
+// govern installs a governance hook (policy, budget, journal, truncation) on the
+// agent and records it, so that every subagent spawned later gets the same chain
+// in the same order: a child must never be allowed what its parent is denied.
+func (r *Runtime) govern(install func(*core.Agent)) {
+	install(r.agent)
+	r.governance = append(r.governance, install)
+}
+
+func (r *Runtime) inheritGovernance(child *core.Agent) {
+	for _, install := range r.governance {
+		install(child)
+	}
 }
 
 func (r *Runtime) WithSessionStore(s session.Store) *Runtime {
@@ -186,20 +202,7 @@ func (r *Runtime) spawnChild() *core.Agent {
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	if r.permission != nil {
-		child.AddPreToolUseHook(r.permission.Hook())
-	}
-
-	if r.journal != nil {
-		attachJournalHooks(child.Hooks(), r.journal)
-	}
-
-	if r.toolOutputLimit > 0 {
-		child.Hooks().OnPostToolUse(truncationHook(r.toolOutputLimit))
-	}
-	if r.journal != nil {
-		attachJournalResults(child.Hooks(), r.journal)
-	}
+	r.inheritGovernance(child)
 
 	return child
 }
@@ -242,20 +245,7 @@ func (r *Runtime) spawnNamed(name string) (*core.Agent, manifest.SubagentSpec, e
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	if r.permission != nil {
-		child.AddPreToolUseHook(r.permission.Hook())
-	}
-
-	if r.journal != nil {
-		attachJournalHooks(child.Hooks(), r.journal)
-	}
-
-	if r.toolOutputLimit > 0 {
-		child.Hooks().OnPostToolUse(truncationHook(r.toolOutputLimit))
-	}
-	if r.journal != nil {
-		attachJournalResults(child.Hooks(), r.journal)
-	}
+	r.inheritGovernance(child)
 
 	return child, spec, nil
 }

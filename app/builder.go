@@ -82,9 +82,7 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	}
 
 	// 2. policy
-	rt.permission = NewPermissionManager()
-	rt.permission.record = rt.recordPermission
-	rt.agent.AddPreToolUseHook(manifestPolicyHook(spec.Policy.Tools, rt.permission, rt))
+	registerToolsPolicy(rt, spec.Policy.Tools)
 
 	// 3. output schema (terminal tool `respond`)
 	sysPrompt := spec.Identity.Prompt
@@ -115,7 +113,7 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 			return nil, fmt.Errorf("build: journal: %w", err)
 		}
 		rt.journal = j
-		attachJournalHooks(rt.agent.Hooks(), j)
+		rt.govern(func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
 		rt.agentInfo = journal.Agent{Name: spec.Identity.Name, Manifest: spec.File, Provider: cfg.Provider, Model: cfg.ActiveModel()}
 		rt.limitsInfo = journal.Limits{MaxTokens: spec.Limits.MaxTokens, MaxToolCalls: spec.Limits.MaxToolCalls,
 			MaxIterations: cfg.MaxIterations, MaxDuration: spec.Limits.MaxDuration}
@@ -150,7 +148,7 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	// After the redaction rules: see RegisterToolOutputTruncation.
 	RegisterToolOutputTruncation(rt, DefaultToolOutputLimit)
 	if j != nil {
-		attachJournalResults(rt.agent.Hooks(), j)
+		rt.govern(func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
 	}
 
 	// 4. limits
@@ -280,6 +278,14 @@ func mergeConfig(base config.Config, spec manifest.Spec) config.Config {
 		c.MaxOutputTokens = spec.Limits.MaxOutputTokens
 	}
 	return c
+}
+
+// registerToolsPolicy installs policy.tools: allow, ask or deny per tool name.
+func registerToolsPolicy(rt *Runtime, policy map[string]manifest.RiskPolicy) {
+	rt.permission = NewPermissionManager()
+	rt.permission.record = rt.recordPermission
+	mgr := rt.permission // children share the parent's manager: one AllowAlways, one journal
+	rt.govern(func(a *core.Agent) { a.AddPreToolUseHook(manifestPolicyHook(policy, mgr, rt)) })
 }
 
 func manifestPolicyHook(policy map[string]manifest.RiskPolicy, mgr *PermissionManager, rt *Runtime) core.PreToolUseHook {

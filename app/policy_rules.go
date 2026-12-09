@@ -42,7 +42,7 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 	}
 
 	if len(deny) > 0 {
-		rt.OnPreToolUse(func(ctx context.Context, p *core.PreToolUsePayload) error {
+		denyHook := func(ctx context.Context, p *core.PreToolUsePayload) error {
 			in := serializeInput(p.Input)
 			for _, d := range deny {
 				if d.tool == p.ToolName && d.re.MatchString(in) {
@@ -51,11 +51,12 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 				}
 			}
 			return nil
-		})
+		}
+		rt.govern(func(a *core.Agent) { a.Hooks().OnPreToolUse(denyHook) })
 	}
 
 	if len(mask) > 0 {
-		rt.OnPostToolUse(func(ctx context.Context, p *core.PostToolUsePayload) error {
+		maskHook := func(ctx context.Context, p *core.PostToolUsePayload) error {
 			masked := false
 			for _, m := range mask {
 				if m.re.MatchString(p.Result) {
@@ -69,7 +70,8 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 			}
 
 			return nil
-		})
+		}
+		rt.govern(func(a *core.Agent) { a.Hooks().OnPostToolUse(maskHook) })
 	}
 }
 
@@ -78,7 +80,7 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 		return
 	}
 
-	rt.agent.AddPreToolUseHook(func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
+	hook := func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
 		if level != core.RiskNetwork {
 			return nil
 		}
@@ -112,7 +114,8 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 		}
 
 		return fmt.Errorf("[network policy]: host %q is not in policy.network.allow", host)
-	})
+	}
+	rt.govern(func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 }
 
 func serializeInput(in map[string]any) string {

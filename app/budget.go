@@ -11,7 +11,8 @@ import (
 	"github.com/Federicoand98/mani/tool"
 )
 
-// budgetState: counter PER-RUN. Si azzera ad ogni execute.
+// budgetState: counter PER-RUN. Si azzera ad ogni execute. Subagents run on a
+// context derived from the parent's, so they add to the same counter.
 type budgetState struct {
 	mu        sync.Mutex
 	tokens    int
@@ -28,7 +29,7 @@ func budgetFrom(ctx context.Context) *budgetState {
 func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 	rt.maxTokens = spec.MaxTokens
 	if spec.MaxTokens > 0 {
-		rt.OnPostLLMCall(func(ctx context.Context, p *core.PostLLMCallPayload) error {
+		tokens := func(ctx context.Context, p *core.PostLLMCallPayload) error {
 			bs := budgetFrom(ctx)
 
 			if bs == nil {
@@ -45,20 +46,21 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 			}
 
 			return nil
-		})
+		}
+		rt.govern(func(a *core.Agent) { a.Hooks().OnPostLLMCall(tokens) })
 	}
 
 	if spec.MaxToolCalls > 0 {
-		rt.OnPreToolUse(func(ctx context.Context, ptup *core.PreToolUsePayload) error {
+		count := func(ctx context.Context, ptup *core.PreToolUsePayload) error {
 			if bs := budgetFrom(ctx); bs != nil {
 				bs.mu.Lock()
 				bs.toolCalls++
 				bs.mu.Unlock()
 			}
 			return nil
-		})
+		}
 
-		rt.OnPreLLMCall(func(ctx context.Context, plp *core.PreLLMCallPayload) error {
+		check := func(ctx context.Context, plp *core.PreLLMCallPayload) error {
 			bs := budgetFrom(ctx)
 			if bs == nil {
 				return nil
@@ -73,6 +75,10 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 			}
 
 			return nil
+		}
+		rt.govern(func(a *core.Agent) {
+			a.Hooks().OnPreToolUse(count)
+			a.Hooks().OnPreLLMCall(check)
 		})
 	}
 }
