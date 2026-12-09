@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/tool"
@@ -149,6 +150,21 @@ type LimitsSpec struct {
 type RunSpec struct {
 	Triggers  []TriggerSpec `yaml:"triggers"`
 	Scheduler SchedulerSpec `yaml:"scheduler"`
+	// ApprovalTimeout is how long an unattended run waits for a decision on
+	// an "ask" before it is denied as expired. Default DefaultApprovalTimeout.
+	ApprovalTimeout string `yaml:"approval_timeout,omitempty"`
+}
+
+// DefaultApprovalTimeout applies when run.approval_timeout is absent.
+const DefaultApprovalTimeout = time.Hour
+
+// ApprovalWait returns run.approval_timeout, or DefaultApprovalTimeout when
+// it is absent. The spec is assumed valid (Problems rejects a bad value).
+func (r RunSpec) ApprovalWait() time.Duration {
+	if d, err := time.ParseDuration(r.ApprovalTimeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultApprovalTimeout
 }
 
 type SchedulerSpec struct {

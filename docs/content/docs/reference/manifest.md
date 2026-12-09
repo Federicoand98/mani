@@ -328,6 +328,7 @@ run:
     concurrency: 1
     max_pending: 64
     retry: { max_attempts: 3, backoff: 30s }
+  approval_timeout: 1h           # how long an unattended "ask" waits; default 1h
 ```
 
 `mani run` without `--task` starts these triggers and stays in the foreground. The scheduler runs
@@ -336,6 +337,10 @@ and no systemd unit.
 
 `catch_up: true` runs a daily trigger that was missed while the process was down. With
 `scheduler.path` set, queued tasks survive a crash and are picked up on restart.
+
+In `mani web`, a triggered run that hits an `ask` waits in Approvals until you decide or
+`approval_timeout` passes (a duration greater than zero, default `1h`); then the call is denied as
+expired. `mani run` has no one to ask, so it denies the call at once.
 
 Each trigger starts with fresh memory. Add `memory: persistent` to a trigger that should remember
 its previous runs, and give it a `name` so that memory has a stable identity.

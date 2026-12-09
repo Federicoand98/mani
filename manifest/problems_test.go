@@ -3,6 +3,7 @@ package manifest
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const threeProblems = `identity:
@@ -93,5 +94,33 @@ func TestLineAt_FallsBackToTheEnclosingField(t *testing.T) {
 	}
 	if got := lineAt(written, "policy.rules[3].pattern"); got != 2 {
 		t.Errorf("line of a missing rule = %d, want 2 (the rules key)", got)
+	}
+}
+
+// run.approval_timeout (M6-4): a positive duration, 1h when absent.
+func TestCheck_ApprovalTimeout(t *testing.T) {
+	head := "identity:\n  name: demo\n  provider: ollama\n  model: m\nrun:\n"
+	for _, c := range []struct {
+		value string
+		want  time.Duration
+		bad   string
+	}{
+		{"", time.Hour, ""},
+		{"  approval_timeout: 30s\n", 30 * time.Second, ""},
+		{"  approval_timeout: an hour\n", 0, "run.approval_timeout"},
+		{"  approval_timeout: 0s\n", 0, "must be greater than 0"},
+		{"  approval_timeout: -5m\n", 0, "must be greater than 0"},
+		{"  approval_timout: 30s\n", 0, "approval_timout"},
+	} {
+		spec, ps := Check([]byte(head+c.value), t.TempDir())
+		if c.bad == "" {
+			if len(ps) != 0 || spec.Run.ApprovalWait() != c.want {
+				t.Errorf("%q: problems %+v, wait %v, want %v", c.value, ps, spec.Run.ApprovalWait(), c.want)
+			}
+			continue
+		}
+		if len(ps) != 1 || ps[0].Line != 6 || !strings.Contains(ps[0].Message, c.bad) {
+			t.Errorf("%q: problems %+v, want one at line 6 containing %q", c.value, ps, c.bad)
+		}
 	}
 }

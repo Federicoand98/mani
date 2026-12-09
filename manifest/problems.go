@@ -229,6 +229,13 @@ func (s Spec) Problems() []Problem {
 	}
 
 	// --- run ---
+	if v := s.Run.ApprovalTimeout; v != "" {
+		if d, err := time.ParseDuration(v); err != nil {
+			add("run.approval_timeout", "run.approval_timeout: %v", err)
+		} else if d <= 0 {
+			add("run.approval_timeout", "run.approval_timeout must be greater than 0, found %q", v)
+		}
+	}
 	if s.Run.Scheduler.Concurrency < 0 {
 		add("run.scheduler.concurrency", "run.scheduler.concurrency must be >= 0")
 	}

@@ -254,11 +254,12 @@ it('edits context strategies, all seven limits, every trigger type and scheduler
 	input('run.triggers[0].prompt', 'Report changes.');
 	for (const [path, value] of [
 		['run.scheduler.path', './queue'], ['run.scheduler.concurrency', '2'], ['run.scheduler.max_pending', '16'],
-		['run.scheduler.retry.max_attempts', '4'], ['run.scheduler.retry.backoff', '45s'],
+		['run.scheduler.retry.max_attempts', '4'], ['run.scheduler.retry.backoff', '45s'], ['run.approval_timeout', '15m'],
 		['observability.journal.backend', 'sqlite'], ['observability.journal.path', './runs.db'], ['observability.journal.retention', '100']
 	]) input(path, value);
 	expect(ed.map(['run', 'triggers', 0])).toMatchObject({ type: 'webhook', name: 'scheduled', every: '15m', at: '08:15', addr: ':9090', path: '/jobs', token: '${HOOK_TOKEN}', memory: 'persistent', prompt: 'Report changes.' });
 	expect(ed.map(['run', 'scheduler'])).toEqual({ path: './queue', concurrency: 2, max_pending: 16, retry: { max_attempts: 4, backoff: '45s' } });
+	expect(ed.str(['run', 'approval_timeout'])).toBe('15m');
 	expect(ed.map(['observability', 'journal'])).toEqual({ backend: 'sqlite', path: './runs.db', retention: 100 });
 	expect(ed.text).toContain('prompt: !include instructions.md');
 });

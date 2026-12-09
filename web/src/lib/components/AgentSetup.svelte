@@ -523,6 +523,7 @@
 			{@render field(['run', 'scheduler', 'max_pending'], 'Pending task limit', 'number', '64')}
 			{@render field(['run', 'scheduler', 'retry', 'max_attempts'], 'Retry attempts', 'number', '3')}
 			{@render field(['run', 'scheduler', 'retry', 'backoff'], 'Retry backoff', 'text', '30s')}
+			{@render field(['run', 'approval_timeout'], 'Approval timeout', 'text', '1h')}
 		</div>
 	</section>
 

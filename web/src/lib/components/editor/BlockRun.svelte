@@ -51,6 +51,10 @@
 </div>
 
 {#if triggers.length}
+	<div class="field">
+		<label for="r-approval">Wait for an approval <code>approval_timeout</code></label>
+		<input id="r-approval" class="input mono" placeholder="1h" data-path="run.approval_timeout" value={ed.str(['run', 'approval_timeout'])} oninput={(e) => ed.set(['run', 'approval_timeout'], e.currentTarget.value)} />
+	</div>
 	<details class="queue">
 		<summary class="label">Queue <code>run.scheduler</code></summary>
 		<div class="form-grid" style="margin-top:12px">
