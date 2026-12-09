@@ -108,21 +108,23 @@ export const test = base.extend<{ mani: Mani }>({
 		mkdirSync(root, { recursive: true });
 		const home = mkdtempSync(join(root, 'mani-e2e-'));
 		const ollama = await fakeOllama();
-		const port = 17000 + Math.floor(Math.random() * 2000);
-		const proc = spawn(BIN, ['web', '--no-open', '--addr', `127.0.0.1:${port}`, '--dir', home], {
+		// Port 0: the kernel picks a free port, so parallel workers never collide;
+		// mani prints the address it got, and the link below carries it.
+		const proc = spawn(BIN, ['web', '--no-open', '--addr', '127.0.0.1:0', '--dir', home], {
 			env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
 		});
 		const link = await new Promise<string>((ok, fail) => {
 			let out = '';
 			proc.stderr.on('data', (d) => {
 				out += d;
-				const m = out.match(/http:\/\/\S+\?t=[0-9a-f]+/);
-				if (m) ok(m[0]);
+				// Up to the newline, so a chunk split inside the token is not taken as the link.
+				const m = out.match(/(http:\/\/\S+\?t=[0-9a-f]+)\n/);
+				if (m) ok(m[1]);
 			});
 			proc.on('exit', (code) => fail(new Error(`mani web exited with ${code}:\n${out}`)));
 		});
 		await use({
-			url: `http://127.0.0.1:${port}`,
+			url: new URL(link).origin,
 			link,
 			ollama: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
 			home
