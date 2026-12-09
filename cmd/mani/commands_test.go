@@ -23,6 +23,11 @@ func TestInit_EveryTemplate(t *testing.T) {
 			if _, err := manifest.Load(path); err != nil {
 				t.Fatalf("Load: %v", err)
 			}
+			// An empty file loads too: check init wrote the template itself.
+			got, _ := os.ReadFile(path)
+			if tpl, _ := templates.Get(name); len(got) == 0 || string(got) != tpl.Text {
+				t.Fatalf("init wrote %d bytes, want the %q template", len(got), name)
+			}
 		})
 	}
 	res := runMani(t, t.TempDir(), "init", "--template", "nope")
