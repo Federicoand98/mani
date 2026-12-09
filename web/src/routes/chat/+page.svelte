@@ -949,6 +949,11 @@
 		gap: 18px;
 		min-height: 0;
 	}
+	/* A scrolling column must not squash its items to fit: a card with overflow
+	   hidden would shrink to its borders. */
+	.log > :global(*) {
+		flex-shrink: 0;
+	}
 	.hello {
 		margin: auto;
 		max-width: 560px;

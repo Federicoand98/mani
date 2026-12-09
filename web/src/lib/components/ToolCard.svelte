@@ -32,6 +32,7 @@
 		{#if running}<span class="badge">Running</span>
 		{:else if isError}<span class="badge error">Error</span>
 		{:else if result !== undefined}<span class="badge ok">Done</span>{/if}
+		<span class="chev"><Icon name="chevron" size={14} /></span>
 	</summary>
 	<div class="body">
 		<div class="label-row cap">Input</div>
@@ -64,6 +65,14 @@
 	}
 	summary::-webkit-details-marker {
 		display: none;
+	}
+	.chev {
+		display: inline-grid;
+		color: var(--mu);
+		transition: transform 0.15s;
+	}
+	.tool[open] .chev {
+		transform: rotate(90deg);
 	}
 	.arg {
 		flex: 1;

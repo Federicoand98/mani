@@ -143,6 +143,9 @@
 		flex-direction: column;
 		gap: 14px;
 	}
+	.log > :global(*) {
+		flex-shrink: 0;
+	}
 	.hint {
 		margin: auto;
 		text-align: center;

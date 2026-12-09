@@ -108,3 +108,25 @@ test('switch from the model to an agent and back, with a line that says so', asy
 	await expect(page.getByText(/answers alone, without tools/)).toBeVisible();
 	await expect(page.getByLabel('Model')).toBeVisible();
 });
+
+test('opening a tool card does not squash the cards next to it', async ({ page, mani }) => {
+	seed(mani.home);
+	await page.setViewportSize({ width: 1000, height: 500 });
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/agents/agents/helper.yaml');
+	await page.getByRole('link', { name: 'Try in chat' }).click();
+	for (const n of [1, 2]) {
+		await page.getByLabel('Write a message…').fill('please read notes');
+		await page.keyboard.press('Enter');
+		await expect(page.getByText('The tool said: buy more coffee')).toHaveCount(n);
+	}
+	const cards = page.locator('details.tool');
+	await expect(cards).toHaveCount(2);
+	for (const c of await cards.all()) expect((await c.boundingBox())!.height).toBeGreaterThan(30);
+	const closed = (await cards.nth(1).boundingBox())!.height;
+	await cards.nth(0).locator('summary').click();
+	await expect(cards.nth(0)).toHaveAttribute('open', '');
+	expect((await cards.nth(1).boundingBox())!.height).toBe(closed);
+	expect((await cards.nth(0).locator('.body').boundingBox())!.height).toBeGreaterThan(40);
+	await page.screenshot({ path: 'test-results/tool-cards-open.png', animations: 'disabled' });
+});
