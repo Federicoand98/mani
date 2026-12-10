@@ -24,7 +24,7 @@ type PermissionManager struct {
 	alwaysAllowed map[string]bool // sessione, non persistente
 	mu            sync.Mutex      // per subagents
 	// record, when set, is told every answer: the journal keeps it.
-	record func(ctx context.Context, tool, decision string)
+	record func(ctx context.Context, tool, decision, origin string)
 }
 
 type Decision int
@@ -61,9 +61,12 @@ func journalDecision(d Decision) string {
 	}
 }
 
-func (m *PermissionManager) note(ctx context.Context, tool string, d Decision) {
+func (m *PermissionManager) note(ctx context.Context, tool string, d Decision, origin string) {
+	if origin == "" && d == DenyUnattended {
+		origin = journal.OriginUnattended
+	}
 	if m.record != nil {
-		m.record(ctx, tool, journalDecision(d))
+		m.record(ctx, tool, journalDecision(d), origin)
 	}
 }
 
@@ -82,7 +85,7 @@ func (m *PermissionManager) check(ctx context.Context, toolName string, level co
 	allowed := m.alwaysAllowed[toolName]
 	m.mu.Unlock()
 	if allowed {
-		m.note(ctx, toolName, AllowRemembered)
+		m.note(ctx, toolName, AllowRemembered, "")
 		return nil
 	}
 
@@ -92,6 +95,7 @@ func (m *PermissionManager) check(ctx context.Context, toolName string, level co
 	}
 
 	respond := make(chan Decision, 1)
+	var origin string
 	emit(PermissionRequestPayload{
 		RunID:     runIDFrom(ctx),
 		ToolName:  toolName,
@@ -99,13 +103,14 @@ func (m *PermissionManager) check(ctx context.Context, toolName string, level co
 		Input:     input,
 		Respond:   respond,
 		Preview:   renderPreview(input),
+		origin:    &origin,
 	})
 
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case d := <-respond:
-		m.note(ctx, toolName, d)
+		m.note(ctx, toolName, d, origin)
 		switch d {
 		case AllowAlways:
 			m.mu.Lock()

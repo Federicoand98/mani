@@ -19,6 +19,7 @@ import (
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/config"
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/journal"
 	"github.com/Federicoand98/mani/server/wire"
 	"github.com/Federicoand98/mani/session"
 )
@@ -77,10 +78,10 @@ type turn struct {
 }
 
 type ask struct {
-	tool    string
-	respond chan app.Decision
-	msg     wire.ServerMsg
-	timer   *time.Timer
+	tool  string
+	req   app.PermissionRequestPayload
+	msg   wire.ServerMsg
+	timer *time.Timer
 }
 
 // permissionTimeout matches mani serve: an unanswered request is denied.
@@ -585,7 +586,7 @@ func (c *chats) ask(conv string, t *turn, p app.PermissionRequestPayload) {
 	msg := wire.ServerMsg{Type: "permission_request", Payload: wire.PermissionRequest{
 		RequestID: reqID, ToolName: p.ToolName, RiskLevel: p.RiskLevel, Input: p.Input, Preview: p.Preview,
 	}}
-	a := &ask{tool: p.ToolName, respond: p.Respond, msg: msg}
+	a := &ask{tool: p.ToolName, req: p, msg: msg}
 	t.mu.Lock()
 	t.pending[reqID] = a
 	t.mu.Unlock()
@@ -612,7 +613,7 @@ func (c *chats) decide(conv, reqID, decision string) {
 	}
 	a.timer.Stop()
 
-	d := app.Deny
+	d, origin := app.Deny, journal.OriginWeb
 	switch decision {
 	case "allow_once":
 		d = app.AllowOnce
@@ -625,12 +626,12 @@ func (c *chats) decide(conv, reqID, decision string) {
 		c.allowed[conv][a.tool] = true
 		c.mu.Unlock()
 	case "expired":
-		d = app.DenyExpired
+		d, origin = app.DenyExpired, journal.OriginTimeout
 		decision = "deny"
 	default:
 		decision = "deny"
 	}
-	go func() { a.respond <- d }()
+	go a.req.Decide(d, origin)
 	t.broadcast(wire.ServerMsg{Type: "permission_resolved", Payload: wire.PermissionResolved{RequestID: reqID, Decision: decision}})
 }
 

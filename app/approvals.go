@@ -207,7 +207,7 @@ func (a *Approvals) Recover(agent string, j journal.Journal, q scheduler.Queue) 
 		if j != nil {
 			appendSafe(j, journal.RunEvent{
 				RunID: req.RunID, At: time.Now(), Kind: journal.EvPermission,
-				Data: map[string]any{"tool": req.Tool, "decision": journal.DecisionExpired},
+				Data: map[string]any{"tool": req.Tool, "decision": journal.DecisionExpired, "origin": journal.OriginRestart},
 			})
 			if rec, err := j.Get(req.RunID); err == nil && rec.Status == "running" {
 				_ = j.Finish(req.RunID, journal.RunOutcome{Status: "error", Error: reason})

@@ -396,12 +396,13 @@ func TestApprovals_Recover(t *testing.T) {
 			found := false
 			for _, ev := range rec.Events {
 				if ev.Kind == journal.EvPermission && ev.RunID == "run-1" &&
-					ev.Data["tool"] == "danger" && ev.Data["decision"] == journal.DecisionExpired {
+					ev.Data["tool"] == "danger" && ev.Data["decision"] == journal.DecisionExpired &&
+					ev.Data["origin"] == journal.OriginRestart {
 					found = true
 				}
 			}
 			if !found {
-				t.Errorf("journal events = %+v, want a permission event tool=danger decision=expired", rec.Events)
+				t.Errorf("journal events = %+v, want a permission event tool=danger decision=expired origin=restart", rec.Events)
 			}
 		})
 	}
@@ -555,6 +556,28 @@ func (f *daemonFixture) permissionDecisions(t *testing.T) []any {
 	return out
 }
 
+// permissionOrigins returns the origin of every decision the journal recorded for "danger".
+func (f *daemonFixture) permissionOrigins(t *testing.T) []any {
+	t.Helper()
+	metas, err := f.mem.List(journal.ListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []any
+	for _, m := range metas {
+		rec, err := f.mem.Get(m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range rec.Events {
+			if ev.Kind == journal.EvPermission && ev.Data["tool"] == "danger" {
+				out = append(out, ev.Data["origin"])
+			}
+		}
+	}
+	return out
+}
+
 func TestDaemon_WithoutApprovalsDeniesUnattended(t *testing.T) {
 	f := newApprovalDaemon(t, t.TempDir(), "")
 	f.enqueue(t, "t1")
@@ -567,6 +590,9 @@ func TestDaemon_WithoutApprovalsDeniesUnattended(t *testing.T) {
 	}
 	if got := f.permissionDecisions(t); len(got) != 1 || got[0] != journal.DecisionUnattended {
 		t.Errorf("journal decisions = %v, want [unattended]", got)
+	}
+	if got := f.permissionOrigins(t); len(got) != 1 || got[0] != journal.OriginUnattended {
+		t.Errorf("journal origins = %v, want [unattended]", got)
 	}
 }
 
@@ -614,6 +640,9 @@ func TestDaemon_WithApprovals(t *testing.T) {
 			if got := f.permissionDecisions(t); len(got) != 1 || got[0] != tc.wantJ {
 				t.Errorf("journal decisions = %v, want [%s]", got, tc.wantJ)
 			}
+			if got := f.permissionOrigins(t); len(got) != 1 || got[0] != journal.OriginWeb {
+				t.Errorf("journal origins = %v, want [web]", got)
+			}
 			if files := jsonFiles(t, adir); len(files) != 0 {
 				t.Errorf("approval files left = %v, want none", files)
 			}
@@ -636,6 +665,9 @@ func TestDaemon_ApprovalTimeoutExpires(t *testing.T) {
 	}
 	if got := f.permissionDecisions(t); len(got) != 1 || got[0] != journal.DecisionExpired {
 		t.Errorf("journal decisions = %v, want [expired]", got)
+	}
+	if got := f.permissionOrigins(t); len(got) != 1 || got[0] != journal.OriginTimeout {
+		t.Errorf("journal origins = %v, want [timeout]", got)
 	}
 	if files := jsonFiles(t, adir); len(files) != 0 {
 		t.Errorf("approval files left = %v, want none", files)

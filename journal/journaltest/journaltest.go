@@ -7,6 +7,7 @@ package journaltest
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,9 +99,15 @@ func Run(t *testing.T, j journal.Journal) {
 		Limits: journal.Limits{MaxToolCalls: 6, MaxIterations: 10, MaxDuration: "2m"}}); err != nil {
 		t.Fatalf("Start(told): %v", err)
 	}
-	for i, d := range []string{journal.DecisionAllowed, journal.DecisionExpired, journal.DecisionUnattended} {
+	// Each decision says where it came from: who decided, or why nobody did.
+	perms := [][2]string{
+		{journal.DecisionAllowed, journal.OriginWeb},
+		{journal.DecisionExpired, journal.OriginTimeout},
+		{journal.DecisionUnattended, journal.OriginUnattended},
+	}
+	for i, p := range perms {
 		if err := j.Append(journal.RunEvent{RunID: "told", At: told.Add(time.Duration(i+1) * time.Second), Kind: journal.EvPermission,
-			Data: map[string]any{"tool": "bash", "decision": d}}); err != nil {
+			Data: map[string]any{"tool": "bash", "decision": p[0], "origin": p[1]}}); err != nil {
 			t.Fatalf("Append permission: %v", err)
 		}
 	}
@@ -119,6 +126,16 @@ func Run(t *testing.T, j journal.Journal) {
 	}
 	if got.Limits != (journal.Limits{MaxToolCalls: 6, MaxIterations: 10, MaxDuration: "2m"}) {
 		t.Errorf("limits = %+v", got.Limits)
+	}
+	var origins []string
+	for _, ev := range got.Events {
+		if ev.Kind == journal.EvPermission {
+			o, _ := ev.Data["origin"].(string)
+			origins = append(origins, ev.Data["decision"].(string)+"/"+o)
+		}
+	}
+	if want := "allowed/web expired/timeout unattended/unattended"; strings.Join(origins, " ") != want {
+		t.Errorf("permission events = %v, want %s", origins, want)
 	}
 	// An allowed call is not a blocked one; a request nobody could or did
 	// answer is.

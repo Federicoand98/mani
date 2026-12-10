@@ -47,6 +47,16 @@ type PermissionRequestPayload struct {
 	Input     map[string]any
 	Respond   chan Decision
 	Preview   string
+	origin    *string // set by Decide, read after Respond delivers
+}
+
+// Decide sends d on Respond and tells the journal where it came from
+// (journal.Origin*). A plain send on Respond records no origin.
+func (p PermissionRequestPayload) Decide(d Decision, origin string) {
+	if p.origin != nil {
+		*p.origin = origin
+	}
+	p.Respond <- d
 }
 
 type UsagePayload struct {

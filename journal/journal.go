@@ -97,6 +97,16 @@ const (
 	DecisionUnattended    = "unattended"     // nobody to ask: a trigger, mani run, an API call
 )
 
+// Where a Decision came from, as EvPermission records it in Data["origin"].
+// Absent when the client that decided does not say (the terminal, mani serve)
+// and when a request could not be parked.
+const (
+	OriginWeb        = "web"        // a person, in mani web
+	OriginTimeout    = "timeout"    // nobody decided before the request expired
+	OriginRestart    = "restart"    // mani stopped while the request was waiting
+	OriginUnattended = "unattended" // nobody to ask
+)
+
 // Denied reports whether a permission decision stopped the call.
 func Denied(decision string) bool {
 	return decision == DecisionDenied || decision == DecisionExpired || decision == DecisionUnattended

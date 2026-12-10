@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Federicoand98/mani/internal/scheduler"
+	"github.com/Federicoand98/mani/journal"
 	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/session"
 )
@@ -226,7 +227,14 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 					if err != nil {
 						parkStopped.Store(true)
 					}
-					p.Respond <- dec
+					origin := journal.OriginWeb // Decide is how mani web decides
+					switch {
+					case err != nil: // stopping: Recover reports it on the next start
+						origin = journal.OriginRestart
+					case dec == DenyExpired:
+						origin = journal.OriginTimeout
+					}
+					p.Decide(dec, origin)
 				}()
 			default:
 				p.Respond <- DenyUnattended

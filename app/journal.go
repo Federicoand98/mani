@@ -133,14 +133,18 @@ func RegisterJournal(rt *Runtime, j journal.Journal) {
 	})
 }
 
-// recordPermission writes the answer to an "ask" in the journal.
-func (r *Runtime) recordPermission(ctx context.Context, tool, decision string) {
+// recordPermission writes the Decision on an "ask" in the journal.
+func (r *Runtime) recordPermission(ctx context.Context, tool, decision, origin string) {
 	if r.journal == nil {
 		return
 	}
+	data := map[string]any{"tool": tool, "decision": decision}
+	if origin != "" {
+		data["origin"] = origin
+	}
 	appendSafe(r.journal, journal.RunEvent{
 		RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvPermission,
-		Data: map[string]any{"tool": tool, "decision": decision},
+		Data: data,
 	})
 }
 

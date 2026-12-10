@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -416,5 +417,53 @@ func TestAgentChat_TheJournalRecordsWebRuns(t *testing.T) {
 	})
 	if !found {
 		t.Errorf("no run with source web under %s/runs", e.dir)
+	}
+}
+
+// M6a: a Decision taken in the console chat is recorded with origin web, an
+// expired request with origin timeout.
+func TestAgentChat_TheJournalRecordsTheOriginOfADecision(t *testing.T) {
+	cases := []struct{ decision, want string }{
+		{"allow_once", `"decision":"allowed","origin":"web"`},
+		{"deny", `"decision":"denied","origin":"web"`},
+		{"", `"decision":"expired","origin":"timeout"`}, // nobody decides
+	}
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) { journalOriginCase(t, tc.decision, tc.want) })
+	}
+}
+
+func journalOriginCase(t *testing.T, decision, want string) {
+	if decision == "" {
+		old := permissionTimeout
+		permissionTimeout = 50 * time.Millisecond
+		t.Cleanup(func() { permissionTimeout = old })
+	}
+	e := newAgentEnv(t)
+	write(t, e.dir, "agent.yaml", agentYAML+"observability:\n  journal:\n    enabled: true\n    path: runs\n")
+	c := e.createWithAgent("agent.yaml")
+	ws := e.mustDial(c.ID)
+	ws.send(wire.ClientMsg{Type: "input", Input: "run it"})
+	msgs := ws.collect("permission_request", "done")
+	if last := msgs[len(msgs)-1]; last.Type != "permission_request" {
+		t.Fatalf("no permission request: %+v", msgs)
+	}
+	if decision != "" {
+		ws.send(wire.ClientMsg{Type: "permission_response", RequestID: payload(msgs[len(msgs)-1])["request_id"].(string), Decision: decision})
+	}
+	if msgs := ws.collect("done", "error"); msgs[len(msgs)-1].Type != "done" {
+		t.Fatalf("reply: %+v", msgs)
+	}
+
+	var found bool
+	_ = filepath.WalkDir(filepath.Join(e.dir, "runs"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, _ := os.ReadFile(p)
+			found = found || strings.Contains(string(data), want)
+		}
+		return nil
+	})
+	if !found {
+		t.Errorf("no permission event %s under %s/runs", want, e.dir)
 	}
 }
