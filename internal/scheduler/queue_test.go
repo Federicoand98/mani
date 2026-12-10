@@ -147,16 +147,6 @@ func TestFileQueue_FIFOByEligibility(t *testing.T) {
 	}
 }
 
-// Un task con NextAt nel futuro non è eleggibile (è il meccanismo del backoff).
-func TestFileQueue_FutureTaskNotClaimed(t *testing.T) {
-	q, _ := newTestFileQueue(t, 10)
-
-	if err := q.Enqueue(Task{ID: "futuro", NextAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	mustNotClaim(t, q, 200*time.Millisecond, "un task con NextAt nel futuro non deve essere reclamato")
-}
-
 // ---------------------------------------------------------------------------
 // FileQueue — retry, dead letter, recovery
 // ---------------------------------------------------------------------------
@@ -288,22 +278,6 @@ func TestFileQueue_RecoverIgnoresTerminalStates(t *testing.T) {
 // FileQueue — backpressure, robustezza, concorrenza
 // ---------------------------------------------------------------------------
 
-// Oltre max_pending, Enqueue rifiuta: è la contropressione che sostituisce
-// il vecchio "scarta silenziosamente".
-func TestFileQueue_EnqueueRespectsMaxPending(t *testing.T) {
-	q, _ := newTestFileQueue(t, 2)
-
-	if err := q.Enqueue(Task{ID: "1"}); err != nil {
-		t.Fatalf("primo Enqueue: %v", err)
-	}
-	if err := q.Enqueue(Task{ID: "2"}); err != nil {
-		t.Fatalf("secondo Enqueue: %v", err)
-	}
-	if err := q.Enqueue(Task{ID: "3"}); err == nil {
-		t.Error("il terzo Enqueue deve fallire: coda piena")
-	}
-}
-
 // Un file corrotto non deve bloccare la coda: va isolato in failed/ e si prosegue.
 func TestFileQueue_CorruptedFileDoesNotBlock(t *testing.T) {
 	q, dir := newTestFileQueue(t, 10)
@@ -382,114 +356,149 @@ func TestFileQueue_ConcurrentClaimDeliversOnce(t *testing.T) {
 	}
 }
 
-// Regressione: a shutdown iniziato la coda non deve consegnare altro lavoro,
-// anche se ci sono task eleggibili (altrimenti si esegue con ctx cancellato).
-func TestFileQueue_CancelledCtxStopsDelivery(t *testing.T) {
-	q, dir := newTestFileQueue(t, 10)
+// ---------------------------------------------------------------------------
+// Queue contract: the same behaviours, run on every adapter
+// ---------------------------------------------------------------------------
 
-	if err := q.Enqueue(Task{ID: "x"}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
+// contractMax is the max pending every queue in the contract is built with.
+const contractMax = 3
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := q.Claim(ctx); err == nil {
-		t.Fatal("con ctx cancellato Claim non deve consegnare task")
-	}
-	if got := countState(t, dir, statePending); got != 1 {
-		t.Errorf("il task deve restare in pending/, pending=%d", got)
-	}
+func TestQueueContract_FileQueue(t *testing.T) {
+	testQueueContract(t, func(t *testing.T) Queue {
+		q, _ := newTestFileQueue(t, contractMax)
+		return q
+	})
 }
 
-// ---------------------------------------------------------------------------
-// InMemoryQueue — l'adapter di default quando queue.path è assente
-// ---------------------------------------------------------------------------
+func TestQueueContract_InMemoryQueue(t *testing.T) {
+	testQueueContract(t, func(t *testing.T) Queue {
+		return NewInMemoryQueue(contractMax)
+	})
+}
 
-// Regressione dello slicing errato: il task reclamato deve USCIRE dalla coda,
-// altrimenti viene riconsegnato all'infinito.
-func TestInMemoryQueue_ClaimRemovesTask(t *testing.T) {
-	q := NewInMemoryQueue(10)
-	for _, id := range []string{"A", "B", "C"} {
-		if err := q.Enqueue(Task{ID: id}); err != nil {
-			t.Fatalf("Enqueue %s: %v", id, err)
+// testQueueContract runs the behaviours every Queue adapter must share on a
+// fresh queue (max pending = contractMax) for each case.
+func testQueueContract(t *testing.T, newQ func(t *testing.T) Queue) {
+	enqueue := func(t *testing.T, q Queue, task Task) {
+		t.Helper()
+		if err := q.Enqueue(task); err != nil {
+			t.Fatalf("Enqueue %s: %v", task.ID, err)
+		}
+	}
+	stats := func(t *testing.T, q Queue, step string, want QueueStats) {
+		t.Helper()
+		got, err := q.Stats()
+		if err != nil {
+			t.Fatalf("%s: Stats: %v", step, err)
+		}
+		if got != want {
+			t.Errorf("%s: Stats = %+v, want %+v", step, got, want)
 		}
 	}
 
-	for i, want := range []string{"A", "B", "C"} {
-		if got := claimNow(t, q); got.ID != want {
-			t.Fatalf("posizione %d: atteso %q, ottenuto %q", i, want, got.ID)
+	t.Run("lifecycle enqueue claim ack", func(t *testing.T) {
+		q := newQ(t)
+		enqueue(t, q, Task{ID: "c1", Trigger: "tr", Prompt: "p"})
+		task := claimNow(t, q)
+		if task.ID != "c1" || task.Prompt != "p" || task.Trigger != "tr" {
+			t.Fatalf("claimed %+v, want c1/tr/p", task)
 		}
-	}
-	mustNotClaim(t, q, 300*time.Millisecond, "coda vuota: non deve riconsegnare")
-}
+		if err := q.Ack(task); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+		mustNotClaim(t, q, 300*time.Millisecond, "after Ack the queue is empty")
+	})
 
-func TestInMemoryQueue_FutureTaskNotClaimed(t *testing.T) {
-	q := NewInMemoryQueue(10)
-	if err := q.Enqueue(Task{ID: "futuro", NextAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	mustNotClaim(t, q, 300*time.Millisecond, "task con NextAt nel futuro")
-}
-
-func TestInMemoryQueue_CancelledCtxStopsDelivery(t *testing.T) {
-	q := NewInMemoryQueue(10)
-	if err := q.Enqueue(Task{ID: "x"}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := q.Claim(ctx); err == nil {
-		t.Error("con ctx cancellato Claim non deve consegnare task")
-	}
-}
-
-func TestInMemoryQueue_EnqueueRespectsMax(t *testing.T) {
-	q := NewInMemoryQueue(1)
-	if err := q.Enqueue(Task{ID: "1"}); err != nil {
-		t.Fatalf("primo Enqueue: %v", err)
-	}
-	if err := q.Enqueue(Task{ID: "2"}); err == nil {
-		t.Error("il secondo Enqueue deve fallire: coda piena")
-	}
-}
-
-// Retry rimette in coda con il nuovo istante di eleggibilità.
-func TestInMemoryQueue_RetryRequeues(t *testing.T) {
-	q := NewInMemoryQueue(10)
-	if err := q.Enqueue(Task{ID: "r"}); err != nil {
-		t.Fatalf("Enqueue: %v", err)
-	}
-	task := claimNow(t, q)
-
-	if err := q.Retry(task, time.Now().Add(time.Hour)); err != nil {
-		t.Fatalf("Retry: %v", err)
-	}
-	mustNotClaim(t, q, 300*time.Millisecond, "il task rimesso in coda per il futuro")
-}
-
-// Entrambi gli adapter devono rispettare lo stesso contratto.
-func TestTaskQueue_ContractIsShared(t *testing.T) {
-	fq, _ := newTestFileQueue(t, 10)
-
-	queues := map[string]Queue{
-		"file":     fq,
-		"inmemory": NewInMemoryQueue(10),
-	}
-
-	for name, q := range queues {
-		t.Run(name, func(t *testing.T) {
-			if err := q.Enqueue(Task{ID: "c1", Prompt: "p"}); err != nil {
-				t.Fatalf("Enqueue: %v", err)
+	// Regression of the wrong slicing: a claimed task leaves the queue, in order.
+	t.Run("claim removes the task in order", func(t *testing.T) {
+		q := newQ(t)
+		now := time.Now()
+		for i, id := range []string{"A", "B", "C"} {
+			enqueue(t, q, Task{ID: id, NextAt: now.Add(time.Duration(i-3) * time.Second)})
+		}
+		for i, want := range []string{"A", "B", "C"} {
+			if got := claimNow(t, q); got.ID != want {
+				t.Fatalf("position %d: got %q, want %q", i, got.ID, want)
 			}
-			task := claimNow(t, q)
-			if task.ID != "c1" {
-				t.Fatalf("ID = %q, atteso 'c1'", task.ID)
-			}
-			if err := q.Ack(task); err != nil {
-				t.Fatalf("Ack: %v", err)
-			}
-			mustNotClaim(t, q, 300*time.Millisecond, "dopo Ack la coda è vuota")
-		})
-	}
+		}
+		mustNotClaim(t, q, 300*time.Millisecond, "empty queue must not deliver again")
+	})
+
+	t.Run("future task not claimed", func(t *testing.T) {
+		q := newQ(t)
+		enqueue(t, q, Task{ID: "future", NextAt: time.Now().Add(time.Hour)})
+		mustNotClaim(t, q, 300*time.Millisecond, "a task with NextAt in the future")
+	})
+
+	// At shutdown the queue must not deliver more work, even with eligible tasks.
+	t.Run("cancelled ctx stops delivery", func(t *testing.T) {
+		q := newQ(t)
+		enqueue(t, q, Task{ID: "x"})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := q.Claim(ctx); err == nil {
+			t.Fatal("Claim with a cancelled ctx must not deliver")
+		}
+		stats(t, q, "after cancelled Claim", QueueStats{Pending: 1})
+	})
+
+	t.Run("max pending respected", func(t *testing.T) {
+		q := newQ(t)
+		for i := range contractMax {
+			enqueue(t, q, Task{ID: string(rune('a' + i))})
+		}
+		if err := q.Enqueue(Task{ID: "over"}); err == nil {
+			t.Error("Enqueue beyond max pending must fail")
+		}
+	})
+
+	t.Run("retry requeues for later", func(t *testing.T) {
+		q := newQ(t)
+		enqueue(t, q, Task{ID: "r"})
+		task := claimNow(t, q)
+		if err := q.Retry(task, time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("Retry: %v", err)
+		}
+		mustNotClaim(t, q, 300*time.Millisecond, "a task retried for the future")
+	})
+
+	t.Run("fail is terminal", func(t *testing.T) {
+		q := newQ(t)
+		enqueue(t, q, Task{ID: "f"})
+		task := claimNow(t, q)
+		if err := q.Fail(task, "boom"); err != nil {
+			t.Fatalf("Fail: %v", err)
+		}
+		mustNotClaim(t, q, 300*time.Millisecond, "a failed task is never delivered again")
+	})
+
+	t.Run("stats follow the lifecycle", func(t *testing.T) {
+		q := newQ(t)
+		stats(t, q, "empty", QueueStats{})
+
+		enqueue(t, q, Task{ID: "s1"})
+		stats(t, q, "enqueue", QueueStats{Pending: 1})
+
+		task := claimNow(t, q)
+		stats(t, q, "claim", QueueStats{Running: 1})
+
+		if err := q.Ack(task); err != nil {
+			t.Fatalf("Ack: %v", err)
+		}
+		stats(t, q, "ack", QueueStats{})
+
+		enqueue(t, q, Task{ID: "s2"})
+		task = claimNow(t, q)
+		if err := q.Fail(task, "boom"); err != nil {
+			t.Fatalf("Fail: %v", err)
+		}
+		stats(t, q, "fail", QueueStats{Failed: 1})
+
+		enqueue(t, q, Task{ID: "s3"})
+		task = claimNow(t, q)
+		if err := q.Retry(task, time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("Retry: %v", err)
+		}
+		stats(t, q, "retry", QueueStats{Pending: 1, Failed: 1})
+	})
 }

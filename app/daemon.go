@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -74,7 +76,30 @@ type Daemon struct {
 	// denying them as unattended.
 	approvals    *Approvals
 	approvalWait time.Duration
+
+	// introspection, read by the console (Triggers, Drain)
+	mu         sync.Mutex
+	order      []triggerRef         // declaration order of the triggers
+	next       map[string]time.Time // next scheduled start, set while running
+	webhookErr string               // why the webhook server is not listening
+	intake     context.Context      // set while Run is running, done once draining
+	stopIntake context.CancelFunc
+	drained    bool          // Drain came before Run: Run returns at once
+	ended      chan struct{} // closed when Run returns
 }
+
+type triggerRef struct{ id, typ string }
+
+// TriggerStatus is what the console shows of one trigger. Next is zero for a
+// webhook and before Run; Err says why a webhook is not listening.
+type TriggerStatus struct {
+	ID, Type   string
+	Next, Last time.Time
+	Err        string
+}
+
+// ErrUnknownTrigger: RunNow got an id no trigger of this daemon has.
+var ErrUnknownTrigger = errors.New("unknown trigger")
 
 const maxWebhookBody = 64 << 10 // 64KB
 
@@ -94,6 +119,7 @@ func NewTrigger(rt *Runtime, q scheduler.Queue) *Daemon {
 // Every schedules a cron job that will prompt the agent at the specified interval
 func (d *Daemon) Every(id string, interval time.Duration, prompt, memory string) *Daemon {
 	d.crons = append(d.crons, cronSpec{id: id, interval: interval, prompt: prompt, memory: memory})
+	d.order = append(d.order, triggerRef{id, "every"})
 	return d
 }
 
@@ -108,6 +134,7 @@ func (d *Daemon) Daily(id, clock, prompt, memory string, catchUp bool) *Daemon {
 	d.dailies = append(d.dailies, dailySpec{
 		id: id, hour: h, minute: m, prompt: prompt, memory: memory, catchUp: catchUp,
 	})
+	d.order = append(d.order, triggerRef{id, "daily"})
 	return d
 }
 
@@ -121,6 +148,7 @@ func (d *Daemon) Webhook(addr string, w webhookSpec) *Daemon {
 		w.path = manifest.DefaultHookPath
 	}
 	d.webhooks = append(d.webhooks, w)
+	d.order = append(d.order, triggerRef{w.id, "webhook"})
 	return d
 }
 
@@ -129,7 +157,36 @@ func (d *Daemon) AllowAll() *Daemon {
 	return d
 }
 
+// Run blocks until ctx is cancelled (hard stop: the task in flight is
+// interrupted and requeued) or Drain is called (the task in flight finishes).
 func (d *Daemon) Run(ctx context.Context) {
+	// intake drives the triggers and the claims; ctx the tasks themselves.
+	intake, stopIntake := context.WithCancel(ctx)
+	defer stopIntake()
+	d.mu.Lock()
+	if d.drained {
+		d.mu.Unlock()
+		return
+	}
+	d.intake, d.stopIntake, d.ended = intake, stopIntake, make(chan struct{})
+	ended := d.ended
+	d.mu.Unlock()
+	defer close(ended)
+	defer func() { // a stopped daemon has no next start
+		d.mu.Lock()
+		d.next = nil
+		d.mu.Unlock()
+	}()
+
+	// Run returns only when the triggers and the webhook port are released,
+	// so a replacement daemon can bind the same addr.
+	var triggers sync.WaitGroup
+	defer triggers.Wait()
+	spawn := func(f func()) {
+		triggers.Add(1)
+		go func() { defer triggers.Done(); f() }()
+	}
+
 	// before the queue: a task whose ask was left waiting goes to failed,
 	// it must not be put back in pending and run its tools again.
 	if d.approvals != nil {
@@ -145,18 +202,18 @@ func (d *Daemon) Run(ctx context.Context) {
 		slog.Info("[daemon]: queue recovered", "n", n)
 	}
 
-	d.catchUp(ctx)
+	d.catchUp(intake)
 
 	for _, c := range d.crons {
-		go d.runCron(ctx, c)
+		spawn(func() { d.runCron(intake, c) })
 	}
 
 	for _, dl := range d.dailies {
-		go d.runDaily(ctx, dl)
+		spawn(func() { d.runDaily(intake, dl) })
 	}
 
 	if d.addr != "" {
-		go d.runWebhook(ctx)
+		spawn(func() { d.runWebhook(intake) })
 	}
 
 	n := d.concurrency
@@ -169,15 +226,105 @@ func (d *Daemon) Run(ctx context.Context) {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
-			d.worker(ctx, worker)
+			d.worker(ctx, intake, worker)
 		}(i)
 	}
 	wg.Wait()
+	stopIntake() // a hard stop ends the workers first: release the triggers too
 }
 
-func (d *Daemon) worker(ctx context.Context, id int) {
+// Drain stops taking tasks and firing triggers, then waits for the tasks in
+// flight to finish and Run to return. A task waiting for an approval keeps
+// waiting, up to run.approval_timeout. Without a running Run it returns at once.
+func (d *Daemon) Drain() {
+	d.mu.Lock()
+	d.drained = true
+	stop, ended := d.stopIntake, d.ended
+	d.mu.Unlock()
+	if stop == nil {
+		return
+	}
+	stop()
+	<-ended
+}
+
+// Triggers reports every trigger in declaration order.
+func (d *Daemon) Triggers() []TriggerStatus {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]TriggerStatus, 0, len(d.order))
+	for _, r := range d.order {
+		s := TriggerStatus{ID: r.id, Type: r.typ, Next: d.next[r.id]}
+		s.Last, _ = d.state.lastRun(r.id)
+		if r.typ == "webhook" {
+			s.Err = d.webhookErr
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// QueueStats reports the counts of the daemon's queue.
+func (d *Daemon) QueueStats() (scheduler.QueueStats, error) { return d.queue.Stats() }
+
+// RunNow enqueues a task for the trigger now, with source "manual". It does
+// not move the trigger's last start, which drives the catch-up.
+func (d *Daemon) RunNow(trigger string) error {
+	t := scheduler.Task{Source: "manual", Trigger: trigger}
+	switch i := d.findTrigger(trigger); {
+	case i.cron != nil:
+		t.Prompt, t.Memory = i.cron.prompt, i.cron.memory
+	case i.daily != nil:
+		t.Prompt, t.Memory = i.daily.prompt, i.daily.memory
+	case i.hook != nil:
+		t.Prompt, t.Memory = renderWebhookPrompt(i.hook.prompt, ""), i.hook.memory
+		if t.Prompt == "" {
+			return fmt.Errorf("trigger %q: webhook without a prompt needs a body", trigger)
+		}
+	default:
+		return fmt.Errorf("%w: %q", ErrUnknownTrigger, trigger)
+	}
+	t.ID = newRunID()
+	return d.queue.Enqueue(t)
+}
+
+type foundTrigger struct {
+	cron  *cronSpec
+	daily *dailySpec
+	hook  *webhookSpec
+}
+
+func (d *Daemon) findTrigger(id string) foundTrigger {
+	for i := range d.crons {
+		if d.crons[i].id == id {
+			return foundTrigger{cron: &d.crons[i]}
+		}
+	}
+	for i := range d.dailies {
+		if d.dailies[i].id == id {
+			return foundTrigger{daily: &d.dailies[i]}
+		}
+	}
+	for i := range d.webhooks {
+		if d.webhooks[i].id == id {
+			return foundTrigger{hook: &d.webhooks[i]}
+		}
+	}
+	return foundTrigger{}
+}
+
+func (d *Daemon) setNext(id string, at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.next == nil {
+		d.next = map[string]time.Time{}
+	}
+	d.next[id] = at
+}
+
+func (d *Daemon) worker(ctx, intake context.Context, id int) {
 	for {
-		t, err := d.queue.Claim(ctx)
+		t, err := d.queue.Claim(intake)
 		if err != nil {
 			return
 		}
@@ -298,11 +445,16 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 func (d *Daemon) runCron(ctx context.Context, c cronSpec) {
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
+	d.setNext(c.id, time.Now().Add(c.interval))
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if ctx.Err() != nil { // the tick raced the stop
+				return
+			}
+			d.setNext(c.id, time.Now().Add(c.interval))
 			d.enqueue(scheduler.Task{Source: "cron", Trigger: c.id, Prompt: c.prompt, Memory: c.memory})
 			d.state.mark(c.id, time.Now())
 		}
@@ -311,13 +463,18 @@ func (d *Daemon) runCron(ctx context.Context, c cronSpec) {
 
 func (d *Daemon) runDaily(ctx context.Context, dl dailySpec) {
 	for {
-		wait := time.Until(nextOccurrence(time.Now(), dl.hour, dl.minute))
+		next := nextOccurrence(time.Now(), dl.hour, dl.minute)
+		d.setNext(dl.id, next)
+		wait := time.Until(next)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
+			if ctx.Err() != nil {
+				return
+			}
 			d.enqueue(scheduler.Task{Source: "daily", Trigger: dl.id, Prompt: dl.prompt, Memory: dl.memory})
 			d.state.mark(dl.id, time.Now())
 		}
@@ -329,16 +486,36 @@ func (d *Daemon) runWebhook(ctx context.Context) {
 		slog.Warn("[daemon]: webhook listening on all interfaces", "addr", d.addr, "hint", "use 127.0.0.1:PORT to restrict access to localhost")
 	}
 
-	srv := &http.Server{Addr: d.addr, Handler: d.webhookHandler()}
+	ln, err := net.Listen("tcp", d.addr)
+	d.mu.Lock()
+	d.webhookErr = ""
+	if err != nil {
+		d.webhookErr = err.Error() // e.g. the port is taken: shown in Schedules
+	}
+	d.mu.Unlock()
+	if err != nil {
+		slog.Error("[daemon]: webhook server", "err", err)
+		return
+	}
+
+	srv := &http.Server{Handler: d.webhookHandler()}
+	served := make(chan struct{})
 	go func() {
-		<-ctx.Done()
-		_ = srv.Close()
+		defer close(served)
+		slog.Info("[daemon]: webhook listening", "addr", ln.Addr().String())
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			slog.Error("[daemon]: webhook server", "err", err)
+		}
 	}()
 
-	slog.Info("[daemon]: webhook listening", "addr", d.addr, "path", "/hook")
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		slog.Error("[daemon]: webhook server", "err", err)
+	<-ctx.Done()
+	// let the requests in flight finish their enqueue, then free the port
+	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if srv.Shutdown(sctx) != nil {
+		_ = srv.Close()
 	}
+	<-served
 }
 
 func (d *Daemon) webhookHandler() http.Handler {
