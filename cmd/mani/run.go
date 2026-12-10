@@ -10,6 +10,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/internal/scheduler"
 	"github.com/Federicoand98/mani/manifest"
 )
 
@@ -72,6 +73,30 @@ func runFromManifest(ctx context.Context, args []string) error {
 			return usagef("no --task given and no triggers in the manifest")
 		}
 
+		// one daemon per agent across mani run and mani web
+		lockPath, err := scheduler.LockPath(*configPath)
+		if err != nil {
+			return err
+		}
+		lock, err := scheduler.AcquireLock(lockPath)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *configPath, err)
+		}
+		defer lock.Release()
+
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		lost := make(chan struct{})
+		go func() {
+			select {
+			case <-lock.Lost():
+				close(lost)
+				slog.Error("[daemon]: lock lost to another mani process, stopping", "lock", lockPath)
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+
 		var opts []app.DaemonOption
 		if *insecure {
 			opts = append(opts, app.AllowInsecureWebhook())
@@ -83,7 +108,13 @@ func runFromManifest(ctx context.Context, args []string) error {
 		}
 		slog.Info("[daemon]: starting", "triggers", len(spec.Run.Triggers))
 		d.Run(ctx) // bloccante finché ctx non è cancellato
-		return nil
+		select {
+		case <-lost:
+			// a failure, not a clean stop: a supervisor must see it
+			return fmt.Errorf("%s: lost the lock: %w", *configPath, scheduler.ErrLocked)
+		default:
+			return nil
+		}
 	}
 
 	var attachments []core.ContentBlock
