@@ -190,7 +190,7 @@ func (d *Daemon) Run(ctx context.Context) {
 	// before the queue: a task whose ask was left waiting goes to failed,
 	// it must not be put back in pending and run its tools again.
 	if d.approvals != nil {
-		if n, err := d.approvals.Recover(d.rt.agentInfo.Name, d.rt.journal, d.queue); err != nil {
+		if n, err := d.approvals.Recover(Approval{Agent: d.rt.agentInfo.Name, Manifest: d.rt.agentInfo.Manifest}.key(), d.rt.journal, d.queue); err != nil {
 			slog.Warn("[daemon]: approvals recover failed", "err", err)
 		} else if n > 0 {
 			slog.Info("[daemon]: approvals left by a previous run expired", "n", n)
@@ -358,7 +358,7 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 			case d.approvals != nil:
 				// parked here, not in the goroutine, so Withdraw below sees it
 				pk, err := d.approvals.park(Approval{
-					Agent: d.rt.agentInfo.Name, RunID: p.RunID, Task: t,
+					Agent: d.rt.agentInfo.Name, Manifest: d.rt.agentInfo.Manifest, RunID: p.RunID, Task: t,
 					Tool: p.ToolName, Risk: p.RiskLevel, Preview: p.Preview,
 				}, d.approvalWait)
 				if err != nil {

@@ -59,6 +59,7 @@ func runWeb(ctx context.Context, args []string) error {
 		},
 	})
 
+	srv.StartDaemons()
 	fmt.Fprintf(os.Stderr, "mani web: %s\n  %s\n", abs, link(token))
 	if !*noOpen {
 		if err := openBrowser(link(token)); err != nil {

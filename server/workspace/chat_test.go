@@ -91,6 +91,7 @@ type chatEnv struct {
 	cookie string
 	ollama *fakeOllama
 	dir    string
+	srv    *Server
 }
 
 func newChatEnv(t *testing.T) *chatEnv {
@@ -127,7 +128,7 @@ func newChatEnv(t *testing.T) *chatEnv {
 	if len(cookies) == 0 {
 		t.Fatal("no session cookie")
 	}
-	return &chatEnv{t: t, base: hs.URL, client: client, cookie: cookies[0].Name + "=" + cookies[0].Value, ollama: ollama, dir: dir}
+	return &chatEnv{t: t, base: hs.URL, client: client, cookie: cookies[0].Name + "=" + cookies[0].Value, ollama: ollama, dir: dir, srv: srv}
 }
 
 func (e *chatEnv) api(method, path, body string, out any) int {

@@ -20,14 +20,17 @@ import (
 // Approval is an "ask" of an unattended run, parked until someone takes a
 // Decision on it or it expires.
 type Approval struct {
-	ID      string         `json:"id"`
-	Agent   string         `json:"agent"`
-	RunID   string         `json:"run_id"`
-	Task    scheduler.Task `json:"task"`
-	Tool    string         `json:"tool"`
-	Risk    string         `json:"risk"`
-	Preview string         `json:"preview"`
-	Expires time.Time      `json:"expires"`
+	ID    string `json:"id"`
+	Agent string `json:"agent"`
+	// Manifest is the file of the agent, which tells apart two agents with
+	// the same name; empty when the daemon has no file (Recover uses Agent).
+	Manifest string         `json:"manifest,omitempty"`
+	RunID    string         `json:"run_id"`
+	Task     scheduler.Task `json:"task"`
+	Tool     string         `json:"tool"`
+	Risk     string         `json:"risk"`
+	Preview  string         `json:"preview"`
+	Expires  time.Time      `json:"expires"`
 }
 
 // ErrNotPending: the request is unknown, already decided or expired.
@@ -171,7 +174,16 @@ func (a *Approvals) Withdraw(runID string) int {
 	return n
 }
 
-// Recover ends the requests of agent that a previous process left in dir:
+// key is the agent's manifest file, or its name when it has none.
+func (r Approval) key() string {
+	if r.Manifest != "" {
+		return r.Manifest
+	}
+	return r.Agent
+}
+
+// Recover ends the requests of agent (its manifest file, or its name when it
+// has none) that a previous process left in dir:
 // each is an expired permission in the journal, its run (if still running)
 // ends in error and its task goes to failed, never back to pending, so no tool
 // already executed runs twice. Call it before q.Recover.
@@ -194,7 +206,7 @@ func (a *Approvals) Recover(agent string, j journal.Journal, q scheduler.Queue) 
 			continue
 		}
 		var req Approval
-		if json.Unmarshal(b, &req) != nil || req.Agent != agent {
+		if json.Unmarshal(b, &req) != nil || req.key() != agent {
 			continue
 		}
 		a.mu.Lock()

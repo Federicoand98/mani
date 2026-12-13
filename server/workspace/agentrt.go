@@ -10,6 +10,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/manifest"
+	"github.com/Federicoand98/mani/session"
 )
 
 // buildAgent is app.Build; tests swap it to count builds.
@@ -20,8 +21,15 @@ var buildAgent = app.Build
 // when the file or saved provider/runtime settings change. A replaced Runtime
 // is closed (with its MCP servers) only once no reply is using it.
 type agentRuntimes struct {
-	mu sync.Mutex
-	m  map[string]*agentRT
+	mu  sync.Mutex
+	m   map[string]*agentRT
+	gen int // bumped by invalidate: the daemons rebuild on the new settings
+}
+
+func (a *agentRuntimes) generation() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.gen
 }
 
 type agentRT struct {
@@ -76,11 +84,23 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	}
 	// Conversations with an agent are saved with the others, in the folder.
 	if st, err := s.chats.sessions(); err == nil {
-		rt.WithSessionStore(st)
+		rt.WithSessionStore(conversationsOnly{st})
 	}
 	e := &agentRT{rt: rt, version: v, refs: 1}
 	a.m[rel] = e
 	return rt, a.releaser(e), nil
+}
+
+// conversationsOnly saves only the sessions of a conversation, which name the
+// agent. The runs of its triggers (sessions without one) are not kept, as in
+// mani run: the journal records them, and they are not chats.
+type conversationsOnly struct{ session.Store }
+
+func (c conversationsOnly) Save(sess *session.Session) error {
+	if sess.Agent == "" {
+		return nil
+	}
+	return c.Store.Save(sess)
 }
 
 func (a *agentRuntimes) releaser(e *agentRT) func() {
@@ -100,6 +120,7 @@ func (a *agentRuntimes) releaser(e *agentRT) func() {
 func (a *agentRuntimes) invalidate() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.gen++
 	for rel, e := range a.m {
 		e.stale = true
 		if e.refs == 0 {
@@ -133,4 +154,5 @@ func (s *Server) anchor(spec *manifest.Spec) {
 		spec.Capabilities.Workspace = at(spec.Capabilities.Workspace)
 	}
 	spec.Observability.Journal.Path = at(spec.Observability.Journal.Path)
+	spec.Run.Scheduler.Path = at(spec.Run.Scheduler.Path)
 }

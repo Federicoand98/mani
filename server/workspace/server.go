@@ -27,10 +27,11 @@ type Server struct {
 	built bool
 	auth  *sessions
 
-	mu     sync.Mutex // serialises writes to config.json and auth.json
-	device deviceFlow
-	chats  *chats
-	agents agentRuntimes
+	mu      sync.Mutex // serialises writes to config.json and auth.json
+	device  deviceFlow
+	chats   *chats
+	agents  agentRuntimes
+	daemons *daemonHost
 
 	folderMu   sync.Mutex
 	pickFolder func(context.Context, string) (string, bool, error)
@@ -40,6 +41,7 @@ func New(opt Options) *Server {
 	s := &Server{opt: opt, auth: newSessions(opt.Token, opt.OnLogin), chats: newChats(opt.Dir)}
 	s.pickFolder = desktopFolderPicker().pick
 	s.chats.agent = s.acquireAgent
+	s.daemons = newDaemonHost(s)
 	if opt.Assets != nil {
 		if fi, err := fs.Stat(opt.Assets, "index.html"); err == nil && !fi.IsDir() {
 			s.built = true
@@ -92,8 +94,12 @@ func (s *Server) Handler() http.Handler {
 	return hostCheck(securityHeaders(mux))
 }
 
+// StartDaemons runs the trigger daemons of the folder's agents until Close.
+func (s *Server) StartDaemons() { go s.daemons.run() }
+
 // Close stops the replies being written; each saves what it has.
 func (s *Server) Close() {
+	s.daemons.stop()
 	s.chats.close()
 	s.agents.close()
 }

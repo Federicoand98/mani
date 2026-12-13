@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/Federicoand98/mani/app"
@@ -83,6 +85,17 @@ func runFromManifest(ctx context.Context, args []string) error {
 			return fmt.Errorf("%s: %w", *configPath, err)
 		}
 		defer lock.Release()
+		// and one agent per durable queue, or two would take each other's tasks
+		if q := spec.Run.Scheduler.Path; q != "" {
+			qlock, err := scheduler.AcquireLock(filepath.Join(q, "queue.lock"))
+			var le *scheduler.LockedError
+			if errors.As(err, &le) {
+				return fmt.Errorf("%s: run.scheduler.path %s is used by another agent (pid %d): %w", *configPath, q, le.PID, scheduler.ErrLocked)
+			} else if err != nil {
+				return err
+			}
+			defer qlock.Release()
+		}
 
 		ctx, stop := context.WithCancel(ctx)
 		defer stop()

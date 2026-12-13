@@ -787,3 +787,31 @@ func TestDaemon_RecoversApprovalsBeforeQueue(t *testing.T) {
 		t.Errorf("old run = (%q, %v), want status error", rec.Status, err)
 	}
 }
+
+// Two manifests with the same identity.name: each daemon recovers only the
+// requests of its own file, or the other agent's task would run again.
+func TestApprovals_RecoverTellsSameNamedAgentsApartByManifest(t *testing.T) {
+	dir := t.TempDir()
+	prev := NewApprovals(dir)
+	for _, m := range []string{"a.yaml", "copy/a.yaml"} {
+		r := sampleApproval("bot", "run-"+m)
+		r.Manifest = m
+		if _, err := prev.park(r, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q, err := scheduler.NewFileQueue(filepath.Join(t.TempDir(), "q"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := NewApprovals(dir) // a new process: nothing live
+	if n, err := next.Recover("bot", nil, q); err != nil || n != 0 {
+		t.Fatalf("Recover(bot) = %d, %v; want 0: requests with a file match by file", n, err)
+	}
+	if n, err := next.Recover("a.yaml", nil, q); err != nil || n != 1 {
+		t.Fatalf("Recover(a.yaml) = %d, %v; want 1", n, err)
+	}
+	if n, err := next.Recover("copy/a.yaml", nil, q); err != nil || n != 1 {
+		t.Fatalf("Recover(copy/a.yaml) = %d, %v; want 1: the other file's request was taken", n, err)
+	}
+}
