@@ -107,6 +107,9 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 
 	// The journal's tool results are attached at the end, after the redaction
 	// and truncation hooks: what it keeps is what the model saw.
+	// Who runs: the journal records it, and parked approvals carry it (and Recover
+	// keys on it) with or without a journal.
+	rt.agentInfo = journal.Agent{Name: spec.Identity.Name, Manifest: spec.File, Provider: cfg.Provider, Model: cfg.ActiveModel()}
 	var j journal.Journal
 	if spec.Observability.Journal.Enabled {
 		j, err = buildJournal(spec.Observability.Journal)
@@ -115,7 +118,6 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		}
 		rt.journal = j
 		rt.govern(func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
-		rt.agentInfo = journal.Agent{Name: spec.Identity.Name, Manifest: spec.File, Provider: cfg.Provider, Model: cfg.ActiveModel()}
 		rt.limitsInfo = journal.Limits{MaxTokens: spec.Limits.MaxTokens, MaxToolCalls: spec.Limits.MaxToolCalls,
 			MaxIterations: cfg.MaxIterations, MaxDuration: spec.Limits.MaxDuration}
 	}

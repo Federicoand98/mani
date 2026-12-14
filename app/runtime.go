@@ -46,7 +46,7 @@ type Runtime struct {
 	subagents       map[string]manifest.SubagentSpec
 	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
 	journal         journal.Journal
-	agentInfo       journal.Agent  // who runs, for the journal
+	agentInfo       journal.Agent  // who runs, for the journal and parked approvals
 	limitsInfo      journal.Limits // the limits in force, for the journal
 	cancel          context.CancelFunc
 	clientErr       error      // != nil if provider is not available

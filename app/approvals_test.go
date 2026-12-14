@@ -815,3 +815,22 @@ func TestApprovals_RecoverTellsSameNamedAgentsApartByManifest(t *testing.T) {
 		t.Fatalf("Recover(copy/a.yaml) = %d, %v; want 1: the other file's request was taken", n, err)
 	}
 }
+
+// A parked request names its agent and manifest even when the journal is off:
+// the console shows them, and Recover keys on them.
+func TestBuild_AgentInfoWithoutJournal(t *testing.T) {
+	s := manifest.Default()
+	s.Identity.Provider = "ollama"
+	s.Identity.Name = "asker"
+	s.File = "agents/asker.yaml"
+	s.Observability.Journal.Enabled = false
+
+	rt, err := Build(t.Context(), s)
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	defer rt.Close()
+	if rt.agentInfo.Name != "asker" || rt.agentInfo.Manifest != "agents/asker.yaml" {
+		t.Errorf("agentInfo = %+v, want name asker and manifest agents/asker.yaml", rt.agentInfo)
+	}
+}

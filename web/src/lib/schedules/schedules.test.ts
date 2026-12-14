@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sourceLabel } from '#lib/runs/runs.ts';
-import { relative, stateTone } from './schedules.ts';
+import type { Schedule } from '#lib/api/types.ts';
+import { nextStarts, relative, stateTone } from './schedules.ts';
 
 describe('relative', () => {
 	const now = Date.parse('2026-12-14T10:00:00Z');
@@ -27,4 +28,26 @@ describe('stateTone', () => {
 
 it('names the source of a Run now task', () => {
 	expect(sourceLabel('manual')).toBe('Run now');
+});
+
+describe('nextStarts', () => {
+	const sched = (agent: string, state: string, next: string[]): Schedule => ({
+		agent,
+		path: agent + '.yaml',
+		state,
+		triggers: next.map((n, i) => ({ id: `${agent}-${i}`, type: n ? 'every' : 'webhook', next: n, last: '' })),
+		queue: { durable: false }
+	});
+	it('lists the planned starts of all agents, soonest first, at most n', () => {
+		const list = [
+			sched('a', 'active', ['2026-12-14T12:00:00Z', '']),
+			sched('b', 'active', ['2026-12-14T10:30:00Z', '2026-12-14T11:00:00Z']),
+			sched('c', 'paused', [''])
+		];
+		expect(nextStarts(list, 2)).toEqual([
+			{ agent: 'b', path: 'b.yaml', id: 'b-0', next: '2026-12-14T10:30:00Z' },
+			{ agent: 'b', path: 'b.yaml', id: 'b-1', next: '2026-12-14T11:00:00Z' }
+		]);
+		expect(nextStarts(list).map((s) => s.id)).toEqual(['b-0', 'b-1', 'a-0']);
+	});
 });

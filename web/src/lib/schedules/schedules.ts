@@ -1,3 +1,4 @@
+import type { Schedule } from '#lib/api/types.ts';
 import { m } from '#lib/messages/en.ts';
 
 const t = m.schedules;
@@ -18,3 +19,10 @@ export function relative(iso: string, now = Date.now()): string {
 /** The badge class of a daemon state (M6-5, M6-6). */
 export const stateTone = (state: string) =>
 	({ active: 'ok', paused: 'muted', locked: 'warn', error: 'error' })[state] ?? 'muted';
+
+/** The planned starts of every agent, soonest first, at most n (the Home "Next starts"). */
+export const nextStarts = (list: Schedule[], n = 5) =>
+	list
+		.flatMap((s) => s.triggers.filter((t) => t.next).map((t) => ({ agent: s.agent, path: s.path, id: t.id, next: t.next })))
+		.sort((a, b) => Date.parse(a.next) - Date.parse(b.next))
+		.slice(0, n);

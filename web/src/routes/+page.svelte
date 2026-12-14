@@ -4,9 +4,12 @@
 	import { app, enabledProviders, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.home;
-	import { agentsApi, api, runsApi } from '#lib/api/client.ts';
-	import type { RunList } from '#lib/api/types.ts';
+	import { onMount } from 'svelte';
+	import { agentsApi, api, approvalsApi, runsApi, schedulesApi } from '#lib/api/client.ts';
+	import type { Approval, RunList, Schedule } from '#lib/api/types.ts';
+	import { remaining } from '#lib/approvals/approvals.ts';
 	import { when } from '#lib/runs/runs.ts';
+	import { nextStarts, relative } from '#lib/schedules/schedules.ts';
 
 	const connected = $derived(enabledProviders().length);
 	let chats = $state(0);
@@ -20,6 +23,33 @@
 	const errors = $derived(recent?.runs.filter((r) => r.status === 'error') ?? []);
 	const runningCount = $derived(recent?.runs.filter((r) => r.status === 'running').length ?? 0);
 	const highlights = $derived((errors.length ? errors : (recent?.runs ?? [])).slice(0, 3));
+
+	// Waiting for you and Next starts (M6): refreshed every 3 s while the tab is visible (M5-5).
+	let approvals = $state<Approval[]>([]);
+	let schedules = $state<Schedule[]>([]);
+	let now = $state(Date.now());
+	// Agents that will not start: locked, in error, or with a webhook that cannot listen (M6-8).
+	const stuck = $derived(
+		schedules.flatMap((s) => {
+			const why = s.state === 'locked' || s.state === 'error' ? s.error : s.triggers.find((t) => t.error)?.error;
+			return why ? [{ agent: s.agent, path: s.path, error: why }] : [];
+		})
+	);
+	const starts = $derived(nextStarts(schedules));
+	function poll() {
+		if (app.connection !== 'ok' || document.visibilityState !== 'visible') return;
+		approvalsApi.list().then((r) => (approvals = r.approvals), () => {});
+		schedulesApi.list().then((r) => (schedules = r.schedules), () => {});
+	}
+	onMount(() => {
+		poll();
+		let ticks = 0;
+		const id = setInterval(() => {
+			now = Date.now();
+			if (++ticks % 3 === 0) poll();
+		}, 1000);
+		return () => clearInterval(id);
+	});
 </script>
 
 <svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
@@ -28,6 +58,31 @@
 	<h1>{t.title}</h1>
 	{#if app.health}<p class="sm mu">{t.subtitle(app.health.dir)}</p>{/if}
 </div>
+
+{#if approvals.length || stuck.length}
+	<section class="card start waiting">
+		<div class="row between">
+			<h2>{t.waiting}</h2>
+			{#if approvals.length}<a class="btn ghost small" href="/approvals">{t.openApprovals}</a>{/if}
+		</div>
+		<div class="recent">
+			{#each approvals.slice(0, 3) as a (a.id)}
+				<a class="step" href="/approvals">
+					<span class="tick warn"><Icon name="lock" /></span>
+					<span class="grow"><b class="sm">{t.asks(a.agent, a.tool)}</b><span class="sm mu ellipsis">{a.preview}</span></span>
+					<span class="cap num">{remaining(a.expires, now)}</span>
+				</a>
+			{/each}
+			{#each stuck as s (s.path)}
+				<a class="step" href="/schedules">
+					<span class="tick warn"><Icon name="warn" /></span>
+					<span class="grow"><b class="sm">{t.notStarting(s.agent)}</b><span class="sm mu ellipsis">{s.error}</span></span>
+					<span class="cap">{t.openSchedules}</span>
+				</a>
+			{/each}
+		</div>
+	</section>
+{/if}
 
 <section class="card start">
 	<h2>{t.getStarted}</h2>
@@ -61,6 +116,27 @@
 		</ul>
 	</div>
 </section>
+
+{#if schedules.length}
+	<section class="card start">
+		<div class="row between">
+			<h2>{t.nextStarts}</h2>
+			<a class="btn ghost small" href="/schedules">{t.openSchedules}</a>
+		</div>
+		{#if starts.length}
+			<div class="recent">
+				{#each starts as s (s.path + s.id)}
+					<a class="step" href="/schedules">
+						<span class="grow"><b class="sm">{s.agent}</b><span class="sm mu ellipsis">{s.id}</span></span>
+						<span class="cap num" title={new Date(s.next).toLocaleString()}>{relative(s.next, now)}</span>
+					</a>
+				{/each}
+			</div>
+		{:else}
+			<p class="sm mu">{t.noStarts}</p>
+		{/if}
+	</section>
+{/if}
 
 {#if recent && (recent.runs.length || agentCount > 0)}
 	<section class="card start">
@@ -143,6 +219,15 @@
 	}
 	.tick.done {
 		color: var(--ok);
+	}
+	.tick.warn {
+		color: var(--wa);
+	}
+	.waiting {
+		border-color: var(--wa);
+	}
+	.num {
+		font-variant-numeric: tabular-nums;
 	}
 	.grow {
 		flex: 1;
