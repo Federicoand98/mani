@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
 import type { Schedule } from '#lib/api/types.ts';
+import { schedulesApi } from '#lib/api/client.ts';
+import { app, toasts } from '#lib/state.svelte.ts';
 
 const schedules: Schedule[] = [
 	{
@@ -30,6 +32,13 @@ const schedules: Schedule[] = [
 		error: 'run.approval_timeout: invalid duration',
 		triggers: [{ id: 'often', type: 'every', next: '', last: '' }],
 		queue: { durable: false }
+	},
+	{
+		agent: 'sleepy',
+		path: 'sleepy.yaml',
+		state: 'paused',
+		triggers: [{ id: 'nightly', type: 'daily', next: '', last: '2026-12-13T22:00:00Z' }],
+		queue: { durable: false }
 	}
 ];
 
@@ -43,6 +52,9 @@ beforeEach(() => {
 	vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
 });
 afterEach(() => {
+	vi.clearAllMocks();
+	toasts.length = 0;
+	app.approvals = 0;
 	vi.useRealTimers();
 	component?.$destroy();
 	component = undefined;
@@ -88,4 +100,46 @@ it('gives the reason of a locked and of a broken agent, keeps Pause and disables
 	expect(b.textContent).toContain('invalid duration');
 	expect(button(b, 'Run now: often').disabled).toBe(true);
 	expect(b.querySelector('a')?.getAttribute('href')).toBe('/agents/sub%20dir/broken%231.yaml?block=run');
+});
+
+const settle = async () => {
+	for (let i = 0; i < 4; i++) await tick();
+	flushSync();
+};
+
+it('shows a paused agent with Resume, no Pause and Run now disabled', async () => {
+	await render();
+	const p = card('sleepy');
+	expect(p.querySelector('.badge')?.textContent).toBe('Paused');
+	expect(button(p, 'Resume').disabled).toBe(false);
+	expect(button(p, 'Pause')).toBeUndefined();
+	expect(button(p, 'Run now: nightly').disabled).toBe(true);
+});
+
+it('pauses, resumes and runs now for that agent, then reloads the list', async () => {
+	await render();
+	const loads = vi.mocked(schedulesApi.list).mock.calls.length;
+
+	button(card('digest'), 'Pause').click();
+	await settle();
+	expect(schedulesApi.pause).toHaveBeenCalledWith('agents/digest.yaml');
+
+	button(card('sleepy'), 'Resume').click();
+	await settle();
+	expect(schedulesApi.resume).toHaveBeenCalledWith('sleepy.yaml');
+
+	button(card('digest'), 'Run now: hourly').click();
+	await settle();
+	expect(schedulesApi.runNow).toHaveBeenCalledWith('agents/digest.yaml', 'hourly');
+	expect(toasts.map((t) => t.text).join()).toContain('hourly');
+
+	expect(vi.mocked(schedulesApi.list).mock.calls.length).toBe(loads + 3);
+});
+
+it('puts the number of approvals waiting in the tab title (M6-10)', async () => {
+	await render();
+	expect(document.title).toBe('Schedules - mani');
+	app.approvals = 2;
+	flushSync();
+	expect(document.title).toBe('(2) Schedules - mani');
 });
