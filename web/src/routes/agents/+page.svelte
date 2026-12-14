@@ -4,7 +4,7 @@
 	import { copyAgent, NAME_RE, siblingPath } from '#lib/agents/files.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { toast } from '#lib/state.svelte.ts';
+	import { toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.agents;
 	let agents = $state<AgentSummary[] | null>(null);
@@ -60,7 +60,7 @@
 	}
 </script>
 
-<svelte:head><title>{t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 <div class="head">
 	<div>

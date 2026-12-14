@@ -15,6 +15,7 @@ export const paths = {
 	lock: '<rect x="4" y="9" width="12" height="8" rx="2"/><path d="M7 9V6a3 3 0 0 1 6 0v3"/>',
 	chat: '<path d="M4 4h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H9l-4 3v-3H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/>',
 	agent: '<rect x="3" y="5" width="14" height="11" rx="3"/><path d="M10 2v3M7 10v1M13 10v1"/>',
+	clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/>',
 	runs: '<path d="M4 5h12M4 10h12M4 15h8"/>',
 	flow: '<circle cx="4.5" cy="10" r="2"/><circle cx="15.5" cy="5" r="2"/><circle cx="15.5" cy="15" r="2"/><path d="M6.5 10h3l4-4M9.5 10l4 4"/>',
 	pencil: '<path d="M4 16l1-4 8-8 3 3-8 8z"/>',

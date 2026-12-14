@@ -20,7 +20,7 @@
 		when,
 		type Filters
 	} from '#lib/runs/runs.ts';
-	import { toast } from '#lib/state.svelte.ts';
+	import { toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.runs;
 	const POLL_MS = 3000;
@@ -141,7 +141,7 @@
 	const statusClass = (s: string) => (s === 'ok' ? 'ok' : s === 'error' ? 'error' : s === 'running' ? 'live' : 'muted');
 </script>
 
-<svelte:head><title>{t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 {#snippet status(s: string)}
 	<span class="badge {statusClass(s)}">

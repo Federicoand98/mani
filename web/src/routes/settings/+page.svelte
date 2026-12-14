@@ -4,7 +4,7 @@
 	import { getReduceMotion, getTheme, setReduceMotion, setTheme, type Theme } from '#lib/theme.ts';
 	import { getKeep, KEEP_MAX, KEEP_MIN, setKeep } from '#lib/prefs.ts';
 	import { api } from '#lib/api/client.ts';
-	import { toast } from '#lib/state.svelte.ts';
+	import { toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.settings;
 	let theme = $state<Theme>('system');
@@ -35,7 +35,7 @@
 	const themes: Theme[] = ['system', 'light', 'dark'];
 </script>
 
-<svelte:head><title>{t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 <div>
 	<h1>{t.title}</h1>

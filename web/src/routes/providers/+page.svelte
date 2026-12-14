@@ -6,7 +6,7 @@
 	import type { Provider } from '#lib/api/types.ts';
 	import { m } from '#lib/messages/en.ts';
 	import { modelSummary } from '#lib/providers.ts';
-	import { app, enabledProviders, loadProviders, toast } from '#lib/state.svelte.ts';
+	import { app, enabledProviders, loadProviders, toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.providers;
 	let addOpen = $state(false);
@@ -63,7 +63,7 @@
 	}
 </script>
 
-<svelte:head><title>{t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 <div class="head">
 	<div>

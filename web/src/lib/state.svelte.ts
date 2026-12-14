@@ -1,4 +1,4 @@
-import { api, ApiError } from './api/client.ts';
+import { api, ApiError, approvalsApi } from './api/client.ts';
 import type { Health, Provider } from './api/types.ts';
 
 export type Connection = 'checking' | 'ok' | 'offline' | 'signed-out';
@@ -8,7 +8,9 @@ export const app = $state({
 	connection: 'checking' as Connection,
 	health: null as Health | null,
 	providers: [] as Provider[],
-	providersLoaded: false
+	providersLoaded: false,
+	// Approvals waiting for a Decision, for the sidebar and the tab title (M6-10).
+	approvals: 0
 });
 
 export const enabledProviders = () => app.providers.filter((p) => p.enabled);
@@ -35,6 +37,19 @@ export async function loadProviders() {
 		app.connection = classify(e);
 	}
 }
+
+// Polled by the layout every 3 s while the tab is visible (M5-5, M6-10).
+// A failed poll keeps the last count: the offline banner already says why.
+export async function loadApprovals() {
+	try {
+		app.approvals = (await approvalsApi.list()).approvals.length;
+	} catch {
+		// keep the last count
+	}
+}
+
+// Page titles are "Name - mani", led by "(N) " while approvals wait (M6-10).
+export const pageTitle = (name: string) => (app.approvals > 0 ? `(${app.approvals}) ` : '') + `${name} - mani`;
 
 export type Toast = { id: number; text: string };
 export const toasts = $state<Toast[]>([]);

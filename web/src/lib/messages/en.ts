@@ -14,6 +14,9 @@ export const en = {
 		agents: 'Agents',
 		groupObserve: 'Observe',
 		runs: 'Runs',
+		schedules: 'Schedules',
+		approvals: 'Approvals',
+		waiting: (n: number) => `${n} waiting`,
 		groupSystem: 'System',
 		providers: 'Providers',
 		settings: 'Settings'

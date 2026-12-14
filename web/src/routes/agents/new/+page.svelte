@@ -12,7 +12,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import ResizablePanels from '#lib/components/ResizablePanels.svelte';
 	import TrialChat from '#lib/components/TrialChat.svelte';
-	import { enabledProviders } from '#lib/state.svelte.ts';
+	import { enabledProviders, pageTitle } from '#lib/state.svelte.ts';
 
 	let templates = $state<Template[]>([]);
 	let existing = $state<string[]>([]);
@@ -197,7 +197,7 @@
 	}
 </script>
 
-<svelte:head><title>New agent - mani</title></svelte:head>
+<svelte:head><title>{pageTitle('New agent')}</title></svelte:head>
 
 <div class="new-agent">
 	<header class="head">

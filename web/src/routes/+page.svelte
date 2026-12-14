@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { app, enabledProviders } from '#lib/state.svelte.ts';
+	import { app, enabledProviders, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.home;
 	import { agentsApi, api, runsApi } from '#lib/api/client.ts';
@@ -22,7 +22,7 @@
 	const highlights = $derived((errors.length ? errors : (recent?.runs ?? [])).slice(0, 3));
 </script>
 
-<svelte:head><title>{t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 <div>
 	<h1>{t.title}</h1>

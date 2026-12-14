@@ -10,7 +10,7 @@
 	import type { IconName } from '#lib/components/icons.ts';
 	import Toasts from '#lib/components/Toasts.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { app, checkHealth, loadProviders } from '#lib/state.svelte.ts';
+	import { app, checkHealth, loadApprovals, loadProviders } from '#lib/state.svelte.ts';
 
 	let { children } = $props();
 	let menuOpen = $state(false);
@@ -21,7 +21,11 @@
 		{ href: '/chat', icon: 'chat', label: m.nav.chat },
 		{ href: '/agents', icon: 'agent', label: m.nav.agents }
 	];
-	const observe: Item[] = [{ href: '/runs', icon: 'runs', label: m.nav.runs }];
+	const observe: Item[] = [
+		{ href: '/runs', icon: 'runs', label: m.nav.runs },
+		{ href: '/schedules', icon: 'clock', label: m.nav.schedules },
+		{ href: '/approvals', icon: 'hand', label: m.nav.approvals }
+	];
 	const system: Item[] = [
 		{ href: '/providers', icon: 'cube', label: m.nav.providers },
 		{ href: '/settings', icon: 'sliders', label: m.nav.settings }
@@ -32,7 +36,19 @@
 	onMount(() => {
 		checkHealth();
 		const id = setInterval(checkHealth, 15000);
-		return () => clearInterval(id);
+		// Decision M6-10: the approvals count follows the 3 s poll of M5-5, only while the tab is visible.
+		const poll = () => app.connection === 'ok' && document.visibilityState === 'visible' && loadApprovals();
+		const approvals = setInterval(poll, 3000);
+		document.addEventListener('visibilitychange', poll);
+		return () => {
+			clearInterval(id);
+			clearInterval(approvals);
+			document.removeEventListener('visibilitychange', poll);
+		};
+	});
+
+	$effect(() => {
+		if (app.connection === 'ok') loadApprovals();
 	});
 
 	// Providers load once mani answers, and again when it comes back.
@@ -69,7 +85,12 @@
 			{/each}
 			<div class="group">{m.nav.groupObserve}</div>
 			{#each observe as it (it.href)}
-				<a class="nav" href={it.href} aria-current={current(it.href) ? 'page' : undefined}><Icon name={it.icon} />{it.label}</a>
+				<a class="nav" href={it.href} aria-current={current(it.href) ? 'page' : undefined}>
+					<Icon name={it.icon} />{it.label}
+					{#if it.href === '/approvals' && app.approvals > 0}
+						<span class="count" aria-hidden="true">{app.approvals}</span><span class="sr-only">{m.nav.waiting(app.approvals)}</span>
+					{/if}
+				</a>
 			{/each}
 			<div class="group">{m.nav.groupSystem}</div>
 			{#each system as it (it.href)}
@@ -189,6 +210,18 @@
 	.nav[aria-current='page'] {
 		background: var(--prt);
 		color: var(--pr);
+	}
+	.count {
+		margin-left: auto;
+		min-width: 20px;
+		height: 20px;
+		padding: 0 6px;
+		border-radius: 10px;
+		background: var(--pr);
+		color: var(--onpr);
+		font-size: 12px;
+		line-height: 20px;
+		text-align: center;
 	}
 	.server {
 		margin-top: auto;

@@ -16,7 +16,7 @@
 	import BlockRun from '#lib/components/editor/BlockRun.svelte';
 	import YamlPanel from '#lib/components/editor/YamlPanel.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { toast } from '#lib/state.svelte.ts';
+	import { toast, pageTitle } from '#lib/state.svelte.ts';
 	import { read, write } from '#lib/storage.ts';
 
 	const t = m.editor;
@@ -122,7 +122,7 @@
 	const name = $derived(ed.str(['identity', 'name']) || path.split('/').at(-1));
 </script>
 
-<svelte:head><title>{name} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(name ?? path)}</title></svelte:head>
 
 {#if ed.error}
 	<div class="card">

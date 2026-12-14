@@ -18,7 +18,7 @@
 	import { contextSummarized, hasInputLimit, mergedLimits, reduceContext } from '#lib/chat/context.ts';
 	import { m } from '#lib/messages/en.ts';
 	import { getKeep, getLastModel, getShowThinking, setLastModel, setShowThinking } from '#lib/prefs.ts';
-	import { app, enabledProviders, loadProviders, toast } from '#lib/state.svelte.ts';
+	import { app, enabledProviders, loadProviders, toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.chat;
 
@@ -478,7 +478,7 @@
 
 <svelte:window onclick={(e) => pickerOpen && !(e.target as Element).closest('.pick-wrap') && (pickerOpen = false)} />
 
-<svelte:head><title>{current?.title && current.title !== '(no title)' ? current.title : t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(current?.title && current.title !== '(no title)' ? current.title : t.title)}</title></svelte:head>
 
 {#if app.providersLoaded && !providers.length}
 	<div class="center">

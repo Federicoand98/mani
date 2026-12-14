@@ -7,7 +7,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
 	import { duration, sourceLabel, timeline, when, type Kind } from '#lib/runs/runs.ts';
-	import { toast } from '#lib/state.svelte.ts';
+	import { toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.runs;
 	const POLL_MS = 3000;
@@ -145,7 +145,7 @@
 	const pct = (used: number, max: number) => Math.min(100, Math.round((used / max) * 100));
 </script>
 
-<svelte:head><title>{run?.agent || t.title} - mani</title></svelte:head>
+<svelte:head><title>{pageTitle(run?.agent || t.title)}</title></svelte:head>
 
 {#if missing}
 	<div class="card">
