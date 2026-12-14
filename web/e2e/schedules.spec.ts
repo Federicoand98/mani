@@ -25,23 +25,24 @@ test('Schedules shows a trigger, pauses and resumes it, and Run now starts a run
 	await page.goto(mani.url + '/schedules');
 	await expect(page).toHaveTitle(/^Schedules - mani$/);
 
-	const card = page.getByRole('region', { name: 'ticker' });
+	const card = page.getByRole('rowgroup', { name: 'ticker' });
 	// The daemon host scans every 2 s and the page polls every 3 s.
-	await expect(card.getByText('Active')).toBeVisible({ timeout: 15000 });
-	const row = card.getByRole('row').filter({ hasText: 'hourly' });
-	await expect(row).toContainText(/in \d+m/);
-	await expect(card.getByText(/In memory/)).toBeVisible();
+	const row = card.getByRole('row').filter({ hasText: 'every 1h' });
+	await expect(row).toContainText(/in \d+m/, { timeout: 15000 });
+	await expect(row).toContainText('say hi');
+	await expect(page.getByText(/In memory|Durable queue/)).toHaveCount(0);
 
 	await card.getByRole('button', { name: 'Pause' }).click();
-	await expect(card.getByText('Paused', { exact: true })).toBeVisible();
-	await expect(row.getByRole('button', { name: 'Run now' })).toBeDisabled();
+	await expect(card.getByText('Paused', { exact: true }).first()).toBeVisible();
+	await expect(row).toHaveClass(/paused/);
+	await expect(row.getByRole('button', { name: 'Run now: every 1h' })).toBeDisabled();
 
 	await card.getByRole('button', { name: 'Resume' }).click();
-	await expect(card.getByText('Active')).toBeVisible();
-	await row.getByRole('button', { name: 'Run now' }).click();
+	await expect(row).not.toHaveClass(/paused/);
+	await row.getByRole('button', { name: 'Run now: every 1h' }).click();
 
 	// The run of the manual task becomes the agent's last run, linked to its detail.
-	const last = card.getByRole('link', { name: /Run now/ });
+	const last = card.getByRole('link', { name: /Last run/ });
 	await expect(last).toBeVisible({ timeout: 15000 });
 	await last.click();
 	await expect(page).toHaveURL(/\/runs\/[^/]+$/);

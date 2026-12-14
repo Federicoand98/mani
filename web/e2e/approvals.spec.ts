@@ -63,13 +63,13 @@ test('an every trigger starts runs on its own, and Pause stops them', async ({ p
 	await signInWithOllama(page, mani);
 	seed(mani, 'ticker.yaml', TICKER);
 	await page.goto(mani.url + '/schedules');
-	const card = page.getByRole('region', { name: 'ticker' });
-	await expect(card.getByText('Active')).toBeVisible({ timeout: 15000 });
+	const card = page.getByRole('rowgroup', { name: 'ticker' });
+	await expect(card.getByRole('button', { name: /^Run now/ }).first()).toBeEnabled({ timeout: 15000 });
 	// Nobody pressed Run now: the run comes from the trigger.
-	await expect(card.getByRole('link', { name: /Cron trigger/ })).toBeVisible({ timeout: 15000 });
+	await expect(card.getByRole('link', { name: /Last run/ })).toBeVisible({ timeout: 15000 });
 
 	await card.getByRole('button', { name: 'Pause' }).click();
-	await expect(card.getByText('Paused', { exact: true })).toBeVisible();
+	await expect(card.getByText('Paused', { exact: true }).first()).toBeVisible();
 	await page.waitForTimeout(1000); // a task already running finishes (drain)
 	const before = await chats(mani);
 	await page.waitForTimeout(5000); // more than two intervals
