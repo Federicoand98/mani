@@ -54,7 +54,8 @@ export const SOURCES: Record<string, string> = {
 	server: 'mani serve',
 	mcp: 'MCP',
 	flow: 'Flow',
-	batch: 'mani batch'
+	batch: 'mani batch',
+	manual: 'Run now'
 };
 export const sourceLabel = (s: string) => SOURCES[s] ?? (s || 'Unknown');
 

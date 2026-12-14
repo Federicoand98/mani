@@ -1,0 +1,48 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, signInWithOllama, test } from './fixtures.ts';
+
+const TICKER = `identity:
+  name: ticker
+  provider: ollama
+  model: qwen3.5:9b
+  prompt: "tick"
+context:
+  inject: false
+observability:
+  journal:
+    enabled: true
+    path: runs/ticker
+run:
+  triggers:
+    - { name: hourly, type: every, every: "1h", prompt: "say hi" }
+`;
+
+test('Schedules shows a trigger, pauses and resumes it, and Run now starts a run', async ({ page, mani }) => {
+	mkdirSync(join(mani.home, 'agents'), { recursive: true });
+	writeFileSync(join(mani.home, 'agents/ticker.yaml'), TICKER);
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/schedules');
+	await expect(page).toHaveTitle(/^Schedules - mani$/);
+
+	const card = page.getByRole('region', { name: 'ticker' });
+	// The daemon host scans every 2 s and the page polls every 3 s.
+	await expect(card.getByText('Active')).toBeVisible({ timeout: 15000 });
+	const row = card.getByRole('row').filter({ hasText: 'hourly' });
+	await expect(row).toContainText(/in \d+m/);
+	await expect(card.getByText(/In memory/)).toBeVisible();
+
+	await card.getByRole('button', { name: 'Pause' }).click();
+	await expect(card.getByText('Paused', { exact: true })).toBeVisible();
+	await expect(row.getByRole('button', { name: 'Run now' })).toBeDisabled();
+
+	await card.getByRole('button', { name: 'Resume' }).click();
+	await expect(card.getByText('Active')).toBeVisible();
+	await row.getByRole('button', { name: 'Run now' }).click();
+
+	// The run of the manual task becomes the agent's last run, linked to its detail.
+	const last = card.getByRole('link', { name: /Run now/ });
+	await expect(last).toBeVisible({ timeout: 15000 });
+	await last.click();
+	await expect(page).toHaveURL(/\/runs\/[^/]+$/);
+});
