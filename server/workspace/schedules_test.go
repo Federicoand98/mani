@@ -255,3 +255,26 @@ func TestSchedules_PauseKeepsAnUnreadableFile(t *testing.T) {
 		t.Errorf("schedules.json rewritten: %s", b)
 	}
 }
+
+func TestSchedules_APauseSurvivesARestart(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h"))
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+	if code := e.api("POST", "/api/schedules/a.yaml/pause", "", nil); code != 204 {
+		t.Fatalf("pause: %d", code)
+	}
+	e.srv.Close()
+
+	next := New(Options{Dir: e.dir, Version: "test", Assets: assets, Token: "tok"})
+	t.Cleanup(next.Close)
+	next.daemons.scan()
+	eventually(t, "a paused after restart", func() bool {
+		for _, st := range next.daemons.status() {
+			if st.Agent == "a.yaml" {
+				return st.State == "paused" && st.Daemon == nil
+			}
+		}
+		return false
+	})
+}

@@ -2,11 +2,15 @@ package workspace
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Federicoand98/mani/app"
+	"github.com/Federicoand98/mani/journal"
 )
 
 // park parks an ask as a daemon of the folder would, and returns where its
@@ -123,5 +127,99 @@ func TestApprovals_OnlyAllowOrDeny(t *testing.T) {
 	}
 	if len(e.approvals()) != 1 {
 		t.Error("a bad request took the decision")
+	}
+}
+
+// asking is an agent whose trigger makes the model call bash, which asks.
+func asking(name string) string {
+	return strings.Replace(triggered(name, "1h"), `prompt: "tick"`, `prompt: "run it"`, 1) +
+		"capabilities:\n  tools: [bash]\npolicy:\n  tools:\n    bash: ask\n" + jsonlAt("runs/"+name)
+}
+
+func runOf(t *testing.T, dir, id string) journal.RunRecord {
+	t.Helper()
+	j, err := journal.NewJSONL(filepath.Join(dir, "runs/a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer j.Close()
+	rec, err := j.Get(id)
+	if err != nil {
+		t.Fatalf("run %s: %v", id, err)
+	}
+	return rec
+}
+
+func TestApprovals_AnAskOfAHostedDaemonIsListedAndDecided(t *testing.T) {
+	for _, c := range []struct{ decision, want string }{
+		{"allow", journal.DecisionAllowed}, {"deny", journal.DecisionDenied}} {
+		e := newAgentEnv(t)
+		write(t, e.dir, "sub/a.yaml", asking("a"))
+		e.srv.daemons.scan()
+		eventually(t, "a active", activeWithNext(e, "sub/a.yaml"))
+		trig := e.schedules()["sub/a.yaml"].Triggers[0].ID
+		if code := e.api("POST", "/api/schedules/sub%2Fa.yaml/"+trig+"/run", "", nil); code != 202 {
+			t.Fatalf("run now: %d", code)
+		}
+		eventually(t, "ask parked", func() bool { return len(e.approvals()) == 1 })
+		a := e.approvals()[0]
+		if a.Agent != "a" || a.Path != "sub/a.yaml" || a.Tool != "bash" || a.RunID == "" {
+			t.Errorf("%s: approval = %+v", c.decision, a)
+		}
+		if code := e.api("POST", "/api/approvals/"+a.ID, `{"decision":"`+c.decision+`"}`, nil); code != 204 {
+			t.Fatalf("%s: %d", c.decision, code)
+		}
+		eventually(t, "run finished", func() bool {
+			j, err := journal.NewJSONL(filepath.Join(e.dir, "runs/a"))
+			if err != nil {
+				return false
+			}
+			defer j.Close()
+			rec, err := j.Get(a.RunID)
+			return err == nil && rec.Status != "running"
+		})
+		rec := runOf(t, e.dir, a.RunID)
+		if rec.Status != "ok" {
+			t.Errorf("%s: run status = %q, want ok", c.decision, rec.Status)
+		}
+		var got, origin any
+		for _, ev := range rec.Events {
+			if ev.Kind == journal.EvPermission {
+				got, origin = ev.Data["decision"], ev.Data["origin"]
+			}
+		}
+		if got != c.want || origin != journal.OriginWeb {
+			t.Errorf("%s: journal decision = %v from %v, want %s from web", c.decision, got, origin, c.want)
+		}
+	}
+}
+
+func TestApprovals_ARequestLeftByAPreviousProcessExpiresAtStart(t *testing.T) {
+	e := newAgentEnv(t)
+	j, err := journal.NewJSONL(filepath.Join(e.dir, "runs/a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(t, j, fakeRun{id: "old", agent: "a", source: "cron", status: "running"})
+	_ = j.Close()
+	left := `{"id":"x1","agent":"a","manifest":"a.yaml","run_id":"old","tool":"bash","risk":"high",
+"task":{"id":"t1"},"expires":"2099-01-01T00:00:00Z"}`
+	write(t, e.dir, ".mani/approvals/x1.json", left)
+
+	write(t, e.dir, "a.yaml", asking("a"))
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+	eventually(t, "left request recovered", func() bool {
+		_, err := os.Stat(filepath.Join(e.dir, ".mani", "approvals", "x1.json"))
+		return errors.Is(err, os.ErrNotExist)
+	})
+	if l := e.approvals(); len(l) != 0 {
+		t.Errorf("a request of a dead process is listed: %+v", l)
+	}
+	if rec := runOf(t, e.dir, "old"); rec.Status != "error" {
+		t.Errorf("run of the left request = %q, want error", rec.Status)
+	}
+	if code := e.api("POST", "/api/approvals/x1", `{"decision":"allow"}`, nil); code != 409 {
+		t.Errorf("deciding a left request: %d, want 409", code)
 	}
 }

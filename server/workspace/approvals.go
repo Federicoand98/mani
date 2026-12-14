@@ -14,10 +14,13 @@ import (
 func (s *Server) handleListApprovals(w http.ResponseWriter, _ *http.Request) {
 	out := ApprovalList{Approvals: []Approval{}}
 	for _, a := range s.daemons.approvals.Pending() {
-		path := ""
-		if rel, err := filepath.Rel(s.opt.Dir, a.Manifest); a.Manifest != "" && err == nil {
-			path = filepath.ToSlash(rel)
+		path := a.Manifest // the hosted daemons give it relative to the folder
+		if filepath.IsAbs(path) {
+			if rel, err := filepath.Rel(s.opt.Dir, path); err == nil {
+				path = rel
+			}
 		}
+		path = filepath.ToSlash(path)
 		name := a.Agent
 		if name == "" && path != "" {
 			name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))

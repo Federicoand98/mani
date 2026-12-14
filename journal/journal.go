@@ -605,8 +605,14 @@ func (m *Multi) Finish(runID string, out RunOutcome) error {
 	return nil
 }
 
-func (m *Multi) Get(runID string) (RunRecord, error) {
-	return m.sinks[0].Get(runID)
+// Get asks the sinks in order: a run of a previous process is only on disk.
+func (m *Multi) Get(runID string) (rec RunRecord, err error) {
+	for _, j := range m.sinks {
+		if rec, err = j.Get(runID); err == nil {
+			return rec, nil
+		}
+	}
+	return rec, err
 }
 
 func (m *Multi) List(f ListFilter) ([]RunMeta, error) {
