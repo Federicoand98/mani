@@ -340,6 +340,12 @@ type ScheduleTrigger struct {
 	Next  string `json:"next"` // "" for a webhook and without a running daemon
 	Last  string `json:"last"`
 	Error string `json:"error,omitempty"` // why a webhook is not listening
+	// As the manifest declares the trigger (M6.5-10); the token never leaves the server.
+	Every  string `json:"every,omitempty"`
+	At     string `json:"at,omitempty"`
+	Addr   string `json:"addr,omitempty"`
+	Path   string `json:"path,omitempty"` // "/hook" by default for a webhook
+	Prompt string `json:"prompt,omitempty"`
 }
 
 // ScheduleQueue: in memory without run.scheduler.path, durable with it (M6-7).

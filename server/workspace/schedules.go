@@ -10,6 +10,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/journal"
+	"github.com/Federicoand98/mani/manifest"
 )
 
 // triggerSources are the journal sources of the runs a daemon starts.
@@ -51,18 +52,31 @@ func (s *Server) handleListSchedules(w http.ResponseWriter, _ *http.Request) {
 }
 
 // scheduleTriggers: from the running daemon, else as the manifest declares them.
+// Either way the manifest gives when and what each trigger runs (M6.5-10).
 func scheduleTriggers(h hostedStatus) []ScheduleTrigger {
+	specs := map[string]manifest.TriggerSpec{}
+	for _, t := range h.Triggers {
+		specs[app.TriggerID(t)] = t
+	}
 	out := []ScheduleTrigger{}
 	if h.Daemon != nil {
 		for _, t := range h.Daemon.Triggers() {
-			out = append(out, ScheduleTrigger{ID: t.ID, Type: t.Type, Next: stamp(t.Next), Last: stamp(t.Last), Error: t.Err})
+			out = append(out, withSpec(ScheduleTrigger{ID: t.ID, Type: t.Type, Next: stamp(t.Next), Last: stamp(t.Last), Error: t.Err}, specs[t.ID]))
 		}
 		return out
 	}
 	for _, t := range h.Triggers {
-		out = append(out, ScheduleTrigger{ID: app.TriggerID(t), Type: t.Type})
+		out = append(out, withSpec(ScheduleTrigger{ID: app.TriggerID(t), Type: t.Type}, t))
 	}
 	return out
+}
+
+func withSpec(st ScheduleTrigger, t manifest.TriggerSpec) ScheduleTrigger {
+	st.Every, st.At, st.Addr, st.Prompt = t.Every, t.At, t.Addr, t.Prompt
+	if t.Type == "webhook" {
+		st.Path = t.HookPath()
+	}
+	return st
 }
 
 // lastTriggerRun is the newest run of the agent at rel started by a trigger or

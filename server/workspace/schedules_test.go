@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -277,4 +278,43 @@ func TestSchedules_APauseSurvivesARestart(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestSchedules_TriggersCarryWhenAndTaskFromTheManifest(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "30m"))
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+	if tr := e.schedules()["a.yaml"].Triggers[0]; tr.Every != "30m" || tr.Prompt != "tick" || tr.At != "" {
+		t.Errorf("active trigger = %+v, want every 30m with prompt tick", tr)
+	}
+
+	write(t, e.dir, "p.yaml", triggered("p", "1h")+
+		"    - { type: daily, at: \"07:00\", prompt: \"morning\", name: morning }\n"+
+		"    - { type: webhook, addr: \"127.0.0.1:0\", token: \"s3cr3t-tok\", prompt: \"hook\", name: hook }\n")
+	write(t, e.dir, ".mani/schedules.json", `{"paused":["p.yaml"]}`)
+	e.srv.daemons.scan()
+	eventually(t, "p paused", func() bool { st, ok := hostState(e, "p.yaml"); return ok && st.State == "paused" })
+
+	p := e.schedules()["p.yaml"]
+	if len(p.Triggers) != 3 {
+		t.Fatalf("triggers = %+v", p.Triggers)
+	}
+	if tr := p.Triggers[0]; tr.Every != "1h" || tr.Prompt != "tick" {
+		t.Errorf("paused every = %+v", tr)
+	}
+	if tr := p.Triggers[1]; tr.ID != "morning" || tr.At != "07:00" || tr.Prompt != "morning" || tr.Every != "" {
+		t.Errorf("paused daily = %+v", tr)
+	}
+	if tr := p.Triggers[2]; tr.ID != "hook" || tr.Addr != "127.0.0.1:0" || tr.Path != "/hook" || tr.Prompt != "hook" {
+		t.Errorf("paused webhook = %+v, want addr, default path /hook and prompt", tr)
+	}
+
+	var raw json.RawMessage
+	if code := e.api("GET", "/api/schedules", "", &raw); code != 200 {
+		t.Fatalf("GET /api/schedules: %d", code)
+	}
+	if strings.Contains(string(raw), "s3cr3t-tok") {
+		t.Errorf("the webhook token leaks into GET /api/schedules: %s", raw)
+	}
 }

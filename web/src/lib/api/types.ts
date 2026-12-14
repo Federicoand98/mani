@@ -356,6 +356,14 @@ export interface ScheduleTrigger {
   next: string; // "" for a webhook and without a running daemon
   last: string;
   error?: string; // why a webhook is not listening
+  /**
+   * As the manifest declares the trigger (M6.5-10); the token never leaves the server.
+   */
+  every?: string;
+  at?: string;
+  addr?: string;
+  path?: string; // "/hook" by default for a webhook
+  prompt?: string;
 }
 /**
  * ScheduleQueue: in memory without run.scheduler.path, durable with it (M6-7).

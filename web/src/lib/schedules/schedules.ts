@@ -1,4 +1,4 @@
-import type { Schedule } from '#lib/api/types.ts';
+import type { Schedule, ScheduleTrigger } from '#lib/api/types.ts';
 import { m } from '#lib/messages/en.ts';
 
 const t = m.schedules;
@@ -26,3 +26,26 @@ export const nextStarts = (list: Schedule[], n = 5) =>
 		.flatMap((s) => s.triggers.filter((t) => t.next).map((t) => ({ agent: s.agent, path: s.path, id: t.id, next: t.next })))
 		.sort((a, b) => Date.parse(a.next) - Date.parse(b.next))
 		.slice(0, n);
+
+/** "every 30m", "daily 07:00", "webhook /hook" (M6.5-3); an unknown type is its own name. */
+export function whenLabel(t: ScheduleTrigger): string {
+	if (t.type === 'every') return `every ${t.every ?? ''}`.trimEnd();
+	if (t.type === 'daily') return `daily ${t.at ?? ''}`.trimEnd();
+	if (t.type === 'webhook') return `webhook ${t.path || '/hook'}`;
+	return t.type;
+}
+
+/** One entry per agent with triggers, in API order, its rows together (M6.5-5, M6.5-11, M6.5-12). */
+export const groups = (list: Schedule[]) =>
+	list
+		.filter((s) => s.triggers.length)
+		.map((s) => ({
+			agent: s.agent,
+			path: s.path,
+			state: s.state,
+			error: s.error,
+			paused: s.state === 'paused',
+			failed: s.queue.stats?.failed ?? 0,
+			lastRun: s.lastRun,
+			rows: s.triggers.map((t) => ({ id: t.id, when: whenLabel(t), task: t.prompt ?? '', next: t.next, last: t.last, error: t.error }))
+		}));
