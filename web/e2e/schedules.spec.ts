@@ -19,9 +19,9 @@ run:
 `;
 
 test('Schedules shows a trigger, pauses and resumes it, and Run now starts a run', async ({ page, mani }) => {
+	await signInWithOllama(page, mani); // first, so the daemon starts with the fake Ollama
 	mkdirSync(join(mani.home, 'agents'), { recursive: true });
 	writeFileSync(join(mani.home, 'agents/ticker.yaml'), TICKER);
-	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/schedules');
 	await expect(page).toHaveTitle(/^Schedules - mani$/);
 

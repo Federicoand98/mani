@@ -76,6 +76,12 @@ describe('decisionText', () => {
 		expect(decisionText('unattended', 'cli').blocked).toBe(true);
 		expect(decisionText('remembered', 'web').blocked).toBe(false);
 	});
+
+	it('says Approvals when a trigger run was answered from the console', () => {
+		expect(decisionText('allowed', 'cron', 'web').text).toBe('Allowed once in Approvals');
+		expect(decisionText('denied', 'manual', 'web').text).toBe('Denied in Approvals');
+		expect(decisionText('allowed', 'web', 'web').text).toBe('Allowed once in the chat');
+	});
 });
 
 const ev = (seq: number, kind: string, data: Record<string, unknown>, depth = 0): RunEvent => ({ seq, at: '', depth, kind, data });

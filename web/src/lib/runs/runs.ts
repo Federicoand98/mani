@@ -186,9 +186,11 @@ export function argOf(input: unknown): string {
 }
 
 /** What an answer to an "ask" means, said for the run it happened in. */
-export function decisionText(decision: string, source: string): { text: string; tone: Tone; blocked: boolean } {
-	const nobody = UNATTENDED.has(source);
-	const where = source === 'web' ? ' in the chat' : source === 'tui' ? ' in the terminal' : '';
+export function decisionText(decision: string, source: string, origin = ''): { text: string; tone: Tone; blocked: boolean } {
+	// A run started by a trigger or Run now, answered in the console: that is Approvals.
+	const approvals = origin === 'web' && source !== 'web';
+	const nobody = UNATTENDED.has(source) && !approvals;
+	const where = approvals ? ' in Approvals' : source === 'web' ? ' in the chat' : source === 'tui' ? ' in the terminal' : '';
 	switch (decision) {
 		case 'allowed':
 			return { text: nobody ? 'Allowed by the trigger policy' : `Allowed once${where}`, tone: 'ok', blocked: false };
@@ -246,7 +248,7 @@ export function view(ev: RunEvent, source: string, ask?: string): EventView {
 			};
 		}
 		case 'permission': {
-			const t = decisionText(str(d.decision), source);
+			const t = decisionText(str(d.decision), source, str(d.origin));
 			return { icon: 'hand', tone: t.tone, kind: 'rules', title: 'Asked', tool: str(d.tool), arg: ask, detail: t.text, blocked: t.blocked };
 		}
 		case 'guardrail':
@@ -302,7 +304,7 @@ export function timeline(events: RunEvent[], source: string): Line[] {
 			if (e.kind === 'tool_call') break; // the next call of the same tool: ours had no more
 			if (e.kind === 'permission') {
 				used.add(k);
-				const t = decisionText(str(e.data?.decision), source);
+				const t = decisionText(str(e.data?.decision), source, str(e.data?.origin));
 				parts.push(t.text);
 				line.rules = true;
 				if (t.blocked) {

@@ -71,6 +71,11 @@ mani run --config letters.flow.yaml --out runs/ --set busta=12   # a pipeline
 Permission requests are denied automatically in headless mode. Nobody is there to answer, and a
 run that hangs waiting for a human is worse than one that stops.
 
+The trigger daemon takes a lock in `.mani/locks/` next to the manifest, and one on a durable
+queue (`run.scheduler.path`): a second mani process on the same agent, or on the same queue,
+exits with the first one's PID. If the daemon loses its lock (the file is removed, or taken over
+after a long suspend), it stops and `mani run` exits `1`.
+
 ## `mani batch`
 
 One agent over a JSONL file: one line in, one record out.
@@ -176,6 +181,29 @@ then confined to the selected workspace. The separate manifest destination under
 inside `--dir`. Linux needs a desktop session and `zenity` or `kdialog`; macOS uses its native
 AppleScript chooser and Windows uses PowerShell's native folder dialog. When native selection
 is unavailable, the console reports the error and the path can still be entered manually.
+
+### Triggers and approvals
+
+While `mani web` is running, every agent of the folder with `run.triggers` starts by itself, as
+with `mani run`. There is no `--insecure`: a webhook trigger needs its `token` or
+`MANI_WEBHOOK_TOKEN`, or its agent shows an error. Each agent takes the same lock as `mani run` (`.mani/locks/` next to the
+manifest): if another mani process already runs its triggers, **Schedules** shows the agent as
+locked with that process's PID, and does not start a second daemon. Saving the manifest, or the
+provider settings, replaces the daemon after the task in flight finishes.
+
+**Schedules** lists each agent with its triggers, their next and last start, the queue (in memory
+or durable, with its counts) and the last run. **Pause** stops an agent's triggers without
+touching the manifest; the choice is saved in `<dir>/.mani/schedules.json` and survives a
+restart. **Run now** queues one task with source `manual`. A webhook that cannot listen on its
+`addr` shows the error in place of its next start.
+
+A triggered run that hits an `ask` does not fail: it waits in **Approvals** until you choose
+**Allow** or **Deny**, for that call only, or until `run.approval_timeout` passes (default `1h`),
+when it is denied as expired. To allow a tool for good, change the policy (**Edit policy**). A
+count of waiting requests shows on Approvals in the sidebar and in the tab title. Waiting requests
+are kept in `<dir>/.mani/approvals/`: if `mani web` stops, they expire when that agent's triggers start
+again in `mani web`, and their task fails instead of running again, so no tool call is repeated. **Home** shows what is waiting
+for you and the next starts.
 
 ## `mani init`
 
