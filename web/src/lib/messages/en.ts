@@ -411,6 +411,24 @@ export const en = {
 		emptyBody: 'Add a trigger in the Start block of an agent to run it on a schedule or from a webhook.',
 		openAgents: 'Open agents'
 	},
+	approvals: {
+		title: 'Approvals',
+		subtitle: 'Tools that an agent running on its own asked to use. Each answer counts for that call only.',
+		loading: 'Loading approvals',
+		asks: 'asks to use',
+		run: 'Open the run',
+		left: 'Answer within',
+		expired: 'Expired',
+		allow: 'Allow',
+		deny: 'Deny',
+		editPolicy: 'Edit policy',
+		editPolicyHint: 'To allow this tool every time, change the policy of the agent.',
+		allowed: (tool: string) => `Allowed ${tool}.`,
+		denied: (tool: string) => `Denied ${tool}.`,
+		emptyTitle: 'Nothing is waiting for you',
+		emptyBody: 'When an agent started by a trigger needs a tool set to "Ask", the request waits here.',
+		openSchedules: 'Open schedules'
+	},
 	settings: {
 		title: 'Settings',
 		subtitle: 'Appearance preferences stay in this browser; runtime defaults are saved on this machine.',
