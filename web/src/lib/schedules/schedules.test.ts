@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { agentsApi, ApiError } from '#lib/api/client.ts';
 import { sourceLabel } from '#lib/runs/runs.ts';
 import type { Run, Schedule, ScheduleTrigger } from '#lib/api/types.ts';
-import { addTrigger, deleteTrigger, draftError, groups, nextStarts, relative, stateTone, triggerIndex, whenLabel } from './schedules.ts';
+import { addTrigger, deleteTrigger, draftError, groups, nextStarts, relative, triggerIndex, whenLabel } from './schedules.ts';
 
 vi.mock('#lib/api/client.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/api/client.ts')>()),
@@ -20,15 +20,6 @@ describe('relative', () => {
 	it('says "due" for a start that is now or past, and nothing without one', () => {
 		expect(relative('2026-12-14T09:59:00Z', now)).toBe('due');
 		expect(relative('', now)).toBe('');
-	});
-});
-
-describe('stateTone', () => {
-	it('maps each daemon state to a badge', () => {
-		expect(stateTone('active')).toBe('ok');
-		expect(stateTone('paused')).toBe('muted');
-		expect(stateTone('locked')).toBe('warn');
-		expect(stateTone('error')).toBe('error');
 	});
 });
 
@@ -107,8 +98,8 @@ describe('groups', () => {
 				failed: 2,
 				lastRun: last,
 				rows: [
-					{ id: 't1', when: 'every 30m', task: 'tick', next: 'N1', last: 'L1', error: undefined },
-					{ id: 't2', when: 'webhook /hook', task: '', next: '', last: '', error: 'port in use' }
+					{ id: 't1', when: 'every 30m', task: 'tick', next: 'N1', last: 'L1', error: undefined, trigger: expect.anything() },
+					{ id: 't2', when: 'webhook /hook', task: '', next: '', last: '', error: 'port in use', trigger: expect.anything() }
 				]
 			},
 			{
@@ -119,7 +110,7 @@ describe('groups', () => {
 				paused: true,
 				failed: 0,
 				lastRun: undefined,
-				rows: [{ id: 'm', when: 'daily 07:00', task: 'morning', next: '', last: '', error: undefined }]
+				rows: [{ id: 'm', when: 'daily 07:00', task: 'morning', next: '', last: '', error: undefined, trigger: expect.anything() }]
 			}
 		]);
 	});

@@ -18,10 +18,6 @@ export function relative(iso: string, now = Date.now()): string {
 	return t.inTime(`${Math.floor(h / 24)}d ${h % 24}h`);
 }
 
-/** The badge class of a daemon state (M6-5, M6-6). */
-export const stateTone = (state: string) =>
-	({ active: 'ok', paused: 'muted', locked: 'warn', error: 'error' })[state] ?? 'muted';
-
 /** The planned starts of every agent, soonest first, at most n (the Home "Next starts"). */
 export const nextStarts = (list: Schedule[], n = 5) =>
 	list
@@ -49,7 +45,7 @@ export const groups = (list: Schedule[]) =>
 			paused: s.state === 'paused',
 			failed: s.queue.stats?.failed ?? 0,
 			lastRun: s.lastRun,
-			rows: s.triggers.map((t) => ({ id: t.id, when: whenLabel(t), task: t.prompt ?? '', next: t.next, last: t.last, error: t.error }))
+			rows: s.triggers.map((t) => ({ id: t.id, when: whenLabel(t), task: t.prompt ?? '', next: t.next, last: t.last, error: t.error, trigger: t }))
 		}));
 
 /** Where a trigger of the API sits in run.triggers: by name, else by what it does (app.TriggerID). */

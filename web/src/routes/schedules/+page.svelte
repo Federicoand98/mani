@@ -5,8 +5,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import NewScheduleDialog from '#lib/components/NewScheduleDialog.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { sourceLabel, when } from '#lib/runs/runs.ts';
-	import { deleteTrigger, relative, stateTone, whenLabel } from '#lib/schedules/schedules.ts';
+	import { when } from '#lib/runs/runs.ts';
+	import { deleteTrigger, groups, relative } from '#lib/schedules/schedules.ts';
 	import { pageTitle, toast } from '#lib/state.svelte.ts';
 
 	const t = m.schedules;
@@ -25,6 +25,16 @@
 
 	let adding = $state(false);
 	let agents = $state<AgentSummary[]>([]);
+
+	// Decision M6.5-3: one table, the rows of an agent together; deleted rows left out.
+	const shown = $derived(
+		groups(list ?? [])
+			.map((g) => ({ ...g, rows: g.rows.filter((r) => !gone.includes(g.path + r.id)) }))
+			.filter((g) => g.rows.length)
+	);
+
+	const editHref = (path: string) => `/agents/${path.split('/').map(encodeURIComponent).join('/')}?block=run`;
+	const fileOf = (path: string) => path.split('/').pop() ?? path;
 
 	async function openNew() {
 		try {
@@ -83,17 +93,12 @@
 			document.removeEventListener('visibilitychange', onVis);
 		};
 	});
-
-	const runTone = (s: string) => (s === 'ok' ? 'ok' : s === 'error' ? 'error' : 'muted');
 </script>
 
 <svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
 <div class="head">
-	<div>
-		<h1>{t.title}</h1>
-		<p class="sm mu">{t.subtitle}</p>
-	</div>
+	<h1>{t.title}</h1>
 	<button class="btn primary" onclick={openNew}><Icon name="plus" size={16} />{t.add}</button>
 </div>
 
@@ -103,191 +108,239 @@
 	<div class="banner error" role="alert"><Icon name="warn" /><span>{error}</span></div>
 {:else if list === null}
 	<div class="card stack" aria-busy="true"><span class="sr-only">{t.loading}</span><div class="skeleton" style="width:40%"></div><div class="skeleton"></div></div>
-{:else if !list.length}
+{:else if !shown.length}
 	<div class="card">
 		<div class="empty">
 			<div class="icon"><Icon name="clock" size={24} /></div>
 			<h2 class="h3">{t.emptyTitle}</h2>
 			<p>{t.emptyBody}</p>
-			<a class="btn secondary" href="/agents">{t.openAgents}</a>
+			<button class="btn primary" onclick={openNew}><Icon name="plus" size={16} />{t.add}</button>
 		</div>
 	</div>
 {:else}
-	{#each list as s (s.path)}
-		{@const id = 'sc-' + s.path}
-		{@const running = s.state === 'active'}
-		<section class="card flush" aria-labelledby={id}>
-			<div class="top">
-				<div class="grow">
-					<h2 class="h3" {id}>{s.agent}</h2>
-					<a class="cap mono" href="/agents/{s.path.split('/').map(encodeURIComponent).join('/')}?block=run" title={t.editRun}>{s.path}</a>
-				</div>
-				<span class="badge {stateTone(s.state)}">{t.states[s.state] ?? s.state}</span>
-				{#if s.state === 'paused'}
-					<button class="btn secondary small" disabled={busy !== ''} onclick={() => act(s.path, () => schedulesApi.resume(s.path))}><Icon name="play" size={14} />{t.resume}</button>
-				{:else}
-					<button class="btn secondary small" disabled={busy !== ''} onclick={() => act(s.path, () => schedulesApi.pause(s.path))}><Icon name="stop" size={14} />{t.pause}</button>
-				{/if}
-			</div>
-
-			{#if (s.state === 'locked' || s.state === 'error') && s.error}
-				<div class="banner {s.state === 'error' ? 'error' : 'info'} inset"><Icon name={s.state === 'error' ? 'warn' : 'lock'} /><span><b>{s.state === 'error' ? t.errorTitle : t.lockedTitle}</b> {s.error}</span></div>
-			{/if}
-
-			<div class="table-wrap">
-				<table class="table">
-					<thead>
-						<tr><th class="w-id">{t.colTrigger}</th><th class="w-type hide-s">{t.colType}</th><th>{t.colNext}</th><th class="hide-s">{t.colLast}</th><th class="w-act"></th></tr>
-					</thead>
-					<tbody>
-						{#each s.triggers.filter((tr) => !gone.includes(s.path + tr.id)) as tr (tr.id)}
-							{#if confirming === s.path + tr.id}
-							<tr class="confirm">
-								<td colspan="5">
-									<div class="ask sm">
-										<span class="grow">{t.confirmDelete(whenLabel(tr), s.path.split('/').pop() ?? s.path)}</span>
-										<button class="btn ghost small" disabled={busy !== ''} onclick={() => (confirming = '')}>{t.cancel}</button>
-										<button class="btn danger small" disabled={busy !== ''} onclick={() => act(s.path + tr.id, async () => { await deleteTrigger(s.path, tr); gone.push(s.path + tr.id); confirming = ''; }, t.deleted(whenLabel(tr)))}>{t.delete}</button>
+	<div class="card flush table-wrap">
+		<table class="table sched">
+			<colgroup><col class="c-agent" /><col /><col /><col class="hide-s" /><col class="c-act" /></colgroup>
+			<thead>
+				<tr><th>{t.colAgent}</th><th>{t.colWhen}</th><th>{t.colNext}</th><th class="hide-s">{t.colLast}</th><th><span class="sr-only">{t.actions}</span></th></tr>
+			</thead>
+			{#each shown as g (g.path)}
+				{@const running = g.state === 'active'}
+				<tbody aria-label={g.agent}>
+					{#each g.rows as r, i (r.id)}
+						<tr class:paused={g.paused} class:confirm={confirming === g.path + r.id}>
+							{#if i === 0}
+								<td class="agent" rowspan={g.rows.length}>
+									<a class="name" href={editHref(g.path)} title={g.path}>{g.agent}</a>
+									<div class="meta">
+										{#if g.paused}
+											<button class="btn secondary small" disabled={busy !== ''} onclick={() => act(g.path, () => schedulesApi.resume(g.path))}><Icon name="play" size={14} />{t.resume}</button>
+											<span class="badge muted">{t.paused}</span>
+										{:else}
+											<button class="btn ghost small" disabled={busy !== ''} onclick={() => act(g.path, () => schedulesApi.pause(g.path))}><Icon name="stop" size={14} />{t.pause}</button>
+										{/if}
+										{#if g.failed}
+											<a class="badge error" href="/runs?agent={encodeURIComponent(g.agent)}&status=error" title={t.openFailed}>{t.failed(g.failed)}</a>
+										{/if}
+										{#if g.lastRun}
+											{@const status = m.runs.statuses[g.lastRun.status] ?? g.lastRun.status}
+											<a class="last" href="/runs/{g.lastRun.id}" title={t.lastRun(status)} aria-label={t.lastRun(status)}><span class="dot-s {g.lastRun.status}"></span></a>
+										{/if}
 									</div>
 								</td>
-							</tr>
-							{:else}
-							<tr>
-								<td class="mono sm id" title={tr.id}>{tr.id}</td>
-								<td class="sm hide-s">{t.types[tr.type] ?? tr.type}</td>
-								<td class="sm num">
-									{#if tr.error}<span class="bad">{tr.error}</span>
-									{:else if tr.next}<span title={when(tr.next)}>{relative(tr.next, now)}</span>
-									{:else}<span class="mu">{tr.type === 'webhook' ? t.onRequest : t.notRunning}</span>{/if}
-								</td>
-								<td class="sm num hide-s">{#if tr.last}{when(tr.last)}{:else}<span class="mu">{t.never}</span>{/if}</td>
-								<td class="r">
-									<button class="btn ghost small" aria-label={t.runNowOf(tr.id)} disabled={busy !== '' || !running} onclick={() => act(s.path + tr.id, () => schedulesApi.runNow(s.path, tr.id), t.queued(tr.id))}><Icon name="play" size={14} /><span class="lbl">{t.runNow}</span></button>
-									<button class="btn ghost small" aria-label={t.deleteOf(tr.id)} disabled={busy !== ''} onclick={() => (confirming = s.path + tr.id)}><Icon name="trash" size={14} /></button>
-								</td>
-							</tr>
 							{/if}
-						{/each}
-					</tbody>
-				</table>
-			</div>
-
-			<div class="foot sm">
-				<span>
-					{#if s.queue.durable}
-						{t.durableQueue(s.queue.path ?? '')}{#if s.queue.stats}{" "}<span class="mu">- {t.counts(s.queue.stats.pending, s.queue.stats.running, s.queue.stats.failed)}</span>{/if}
-					{:else}
-						{t.memoryQueue} <span class="mu">{t.memoryHint}</span>
-					{/if}
-				</span>
-				{#if s.lastRun}
-					<a class="last" href="/runs/{s.lastRun.id}">
-						<span class="mu">{t.lastRun}</span>
-						<span class="badge {runTone(s.lastRun.status)}">{m.runs.statuses[s.lastRun.status] ?? s.lastRun.status}</span>
-						{sourceLabel(s.lastRun.source)} <span class="mu num">{when(s.lastRun.startedAt)}</span>
-					</a>
-				{:else}
-					<span class="mu">{t.noRun}</span>
-				{/if}
-			</div>
-		</section>
-	{/each}
+							{#if confirming === g.path + r.id}
+								<td colspan="2" class="sm">{t.confirmDelete(r.when, fileOf(g.path))}</td>
+								<td class="r" colspan="2">
+									<button class="btn ghost small" disabled={busy !== ''} onclick={() => (confirming = '')}>{t.cancel}</button>
+									<button class="btn danger small" disabled={busy !== ''} onclick={() => act(g.path + r.id, async () => { await deleteTrigger(g.path, r.trigger); gone.push(g.path + r.id); confirming = ''; }, t.deleted(r.when))}>{t.delete}</button>
+								</td>
+							{:else}
+								<td><span class="when">{r.when}</span>{#if r.task}<span class="task" title={r.task}>{r.task}</span>{/if}</td>
+								<td class="sm num">
+									{#if g.state === 'locked'}<span class="quiet" title={g.error}><Icon name="lock" size={16} />{t.locked}</span>
+									{:else if g.state === 'error' || r.error}<span class="bad" title={r.error || g.error}><Icon name="warn" size={16} /><span class="msg">{r.error || g.error}</span></span>
+									{:else if g.paused}{t.paused}
+									{:else if r.next}<span title={when(r.next)}>{relative(r.next, now)}</span>
+									{:else}<span class="mu">{r.trigger.type === 'webhook' ? t.onRequest : t.notRunning}</span>{/if}
+								</td>
+								<td class="sm num hide-s">{#if r.last}{when(r.last)}{:else}<span class="mu">{t.never}</span>{/if}</td>
+								<td class="r">
+									<button class="btn ghost small" aria-label={t.runNowOf(r.when)} disabled={busy !== '' || !running} onclick={() => act(g.path + r.id, () => schedulesApi.runNow(g.path, r.id), t.queued(r.when))}><Icon name="play" size={14} /><span class="lbl">{t.runNow}</span></button>
+									<button class="icon-btn danger" aria-label={t.deleteOf(r.when)} disabled={busy !== ''} onclick={() => (confirming = g.path + r.id)}><Icon name="trash" size={16} /></button>
+								</td>
+							{/if}
+						</tr>
+					{/each}
+				</tbody>
+			{/each}
+		</table>
+	</div>
 {/if}
 
 <style>
 	.head {
 		display: flex;
-		align-items: flex-start;
+		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: 16px;
 		flex-wrap: wrap;
 	}
 	.h3 {
 		font-size: 16px;
 		line-height: 24px;
 	}
-	.grow {
-		flex: 1;
-		min-width: 0;
-	}
-	.top {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 14px 16px;
-		flex-wrap: wrap;
-	}
-	.top a {
-		color: var(--mu);
-	}
-	.inset {
-		margin: 0 16px 12px;
-	}
-	.table {
+	.sched {
 		table-layout: fixed;
 	}
-	.w-id {
-		width: 28%;
+	.c-agent {
+		width: 22%;
 	}
-	.w-type {
-		width: 14%;
+	.c-act {
+		width: 148px;
 	}
-	.id {
+	.sched td {
+		padding: 10px 16px;
+	}
+	.sched tbody + tbody {
+		border-top: 1px solid var(--bd);
+	}
+	.agent {
+		vertical-align: top;
+		border-right: 1px solid color-mix(in srgb, var(--bd) 55%, transparent);
+	}
+	.name {
+		display: block;
+		font-weight: 700;
+		color: var(--tx);
+		text-decoration: none;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.w-act {
-		width: 180px;
+	.name:hover {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
-	.confirm td {
-		background: var(--ert);
-	}
-	.ask {
+	.meta {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: 6px;
+		margin-top: 8px;
+		flex-wrap: wrap;
 	}
-	.table .r {
-		text-align: right;
+	.meta .btn.ghost {
+		margin-left: -10px;
+	}
+	.meta .badge {
+		text-decoration: none;
+	}
+	.last {
+		display: inline-grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+	}
+	.dot-s {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--mu);
+	}
+	.dot-s.ok {
+		background: var(--ok);
+	}
+	.dot-s.error {
+		background: var(--er);
+	}
+	.when {
+		font-weight: 600;
+	}
+	.task {
+		display: block;
+		font-size: 13px;
+		line-height: 18px;
+		color: var(--mu);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.paused td:not(.agent) {
+		color: var(--mu);
+	}
+	.paused td:not(.agent) .when {
+		font-weight: 500;
+	}
+	.bad,
+	.quiet {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		max-width: 100%;
 	}
 	.bad {
 		color: var(--er);
 	}
-	.foot {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 12px;
-		padding: 12px 16px;
-		border-top: 1px solid var(--bd);
-		flex-wrap: wrap;
+	.bad :global(svg),
+	.quiet :global(svg) {
+		flex: none;
 	}
-	.last {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		color: inherit;
-		text-decoration: none;
+	.quiet {
+		color: var(--mu);
 	}
-	.last:hover {
-		text-decoration: underline;
+	.msg {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.confirm td:not(.agent) {
+		background: var(--ert);
+	}
+	.r {
+		text-align: right;
+		white-space: nowrap;
+	}
+	.r .btn.ghost:disabled {
+		background: transparent;
+		border-color: transparent;
+		opacity: 0.4;
+	}
+	.icon-btn {
+		width: 32px;
+		height: 32px;
+		border-radius: 8px;
+		border: 0;
+		background: transparent;
+		color: var(--mu);
+		display: inline-grid;
+		place-items: center;
+		cursor: pointer;
+		vertical-align: middle;
+	}
+	.icon-btn.danger:hover {
+		background: var(--ert);
+		color: var(--er);
+	}
+	.icon-btn:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
 	}
 	.num {
 		font-variant-numeric: tabular-nums;
 	}
 	@media (max-width: 720px) {
+		.sched {
+			table-layout: auto;
+		}
+		.sched td {
+			padding: 10px;
+		}
+		.task,
 		.hide-s {
 			display: none;
 		}
-		.w-id {
-			width: 38%;
-		}
-		.w-act {
-			width: 112px;
-		}
-		.r .btn {
-			padding: 0 10px;
+		.c-act {
+			width: 84px;
 		}
 		.lbl {
 			position: absolute;
