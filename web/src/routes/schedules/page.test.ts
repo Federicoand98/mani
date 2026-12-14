@@ -4,6 +4,7 @@ import { createClassComponent } from 'svelte/legacy';
 import type { Schedule } from '#lib/api/types.ts';
 import { schedulesApi } from '#lib/api/client.ts';
 import { app, toasts } from '#lib/state.svelte.ts';
+import { deleteTrigger } from '#lib/schedules/schedules.ts';
 
 const schedules: Schedule[] = [
 	{
@@ -44,6 +45,10 @@ const schedules: Schedule[] = [
 
 vi.mock('#lib/api/client.ts', () => ({
 	schedulesApi: { list: vi.fn(async () => ({ schedules })), pause: vi.fn(), resume: vi.fn(), runNow: vi.fn() }
+}));
+vi.mock('#lib/schedules/schedules.ts', async (orig) => ({
+	...(await orig<typeof import('#lib/schedules/schedules.ts')>()),
+	deleteTrigger: vi.fn()
 }));
 
 let component: ReturnType<typeof createClassComponent> | undefined;
@@ -142,4 +147,37 @@ it('puts the number of approvals waiting in the tab title (M6-10)', async () => 
 	app.approvals = 2;
 	flushSync();
 	expect(document.title).toBe('(2) Schedules - mani');
+});
+
+it('asks before deleting a trigger, deletes it from its file and reloads; Cancel keeps it (M6.5-1)', async () => {
+	await render();
+	const loads = vi.mocked(schedulesApi.list).mock.calls.length;
+
+	button(card('digest'), 'Delete hourly').click();
+	flushSync();
+	expect(card('digest').textContent).toContain('Delete every? It is removed from digest.yaml.');
+	expect(deleteTrigger).not.toHaveBeenCalled();
+	button(card('digest'), 'Cancel').click();
+	flushSync();
+	expect(card('digest').textContent).not.toContain('It is removed from');
+
+	button(card('sleepy'), 'Delete nightly').click();
+	flushSync();
+	[...card('sleepy').querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click();
+	await settle();
+	expect(deleteTrigger).toHaveBeenCalledWith('sleepy.yaml', schedules[3].triggers[0]);
+	expect(toasts.map((t) => t.text).join()).toContain('Deleted daily');
+	expect(button(card('sleepy'), 'Delete nightly')).toBeUndefined(); // hidden until the daemon rescans
+	expect(vi.mocked(schedulesApi.list).mock.calls.length).toBe(loads + 1);
+});
+
+it('shows the error of a refused delete in a toast and keeps the question open', async () => {
+	vi.mocked(deleteTrigger).mockRejectedValueOnce(new Error('The file changed while deleting: nothing was removed. Try again.'));
+	await render();
+	button(card('sleepy'), 'Delete nightly').click();
+	flushSync();
+	[...card('sleepy').querySelectorAll('button')].find((b) => b.textContent === 'Delete')!.click();
+	await settle();
+	expect(toasts.map((t) => t.text).join()).toContain('nothing was removed');
+	expect(card('sleepy').textContent).toContain('It is removed from sleepy.yaml');
 });

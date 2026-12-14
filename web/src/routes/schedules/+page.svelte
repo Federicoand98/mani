@@ -5,7 +5,7 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
 	import { sourceLabel, when } from '#lib/runs/runs.ts';
-	import { relative, stateTone } from '#lib/schedules/schedules.ts';
+	import { deleteTrigger, relative, stateTone, whenLabel } from '#lib/schedules/schedules.ts';
 	import { pageTitle, toast } from '#lib/state.svelte.ts';
 
 	const t = m.schedules;
@@ -17,6 +17,10 @@
 	let checkedAt = $state(0);
 	let now = $state(Date.now());
 	let visible = $state(true);
+	/** The row asking to confirm its deletion: path + trigger id. */
+	let confirming = $state('');
+	/** Deleted rows, hidden until the daemon rescans the file and the list drops them. */
+	let gone = $state<string[]>([]);
 
 	let seq = 0;
 
@@ -28,6 +32,8 @@
 			const res = await schedulesApi.list();
 			if (n !== seq) return;
 			list = res.schedules;
+			const keys = new Set(res.schedules.flatMap((s) => s.triggers.map((tr) => s.path + tr.id)));
+			gone = gone.filter((k) => keys.has(k));
 			error = '';
 		} catch (e) {
 			if (n === seq && !list) error = (e as Error).message; // a missed poll is retried on the next tick
@@ -116,7 +122,18 @@
 						<tr><th class="w-id">{t.colTrigger}</th><th class="w-type hide-s">{t.colType}</th><th>{t.colNext}</th><th class="hide-s">{t.colLast}</th><th class="w-act"></th></tr>
 					</thead>
 					<tbody>
-						{#each s.triggers as tr (tr.id)}
+						{#each s.triggers.filter((tr) => !gone.includes(s.path + tr.id)) as tr (tr.id)}
+							{#if confirming === s.path + tr.id}
+							<tr class="confirm">
+								<td colspan="5">
+									<div class="ask sm">
+										<span class="grow">{t.confirmDelete(whenLabel(tr), s.path.split('/').pop() ?? s.path)}</span>
+										<button class="btn ghost small" disabled={busy !== ''} onclick={() => (confirming = '')}>{t.cancel}</button>
+										<button class="btn danger small" disabled={busy !== ''} onclick={() => act(s.path + tr.id, async () => { await deleteTrigger(s.path, tr); gone.push(s.path + tr.id); confirming = ''; }, t.deleted(whenLabel(tr)))}>{t.delete}</button>
+									</div>
+								</td>
+							</tr>
+							{:else}
 							<tr>
 								<td class="mono sm id" title={tr.id}>{tr.id}</td>
 								<td class="sm hide-s">{t.types[tr.type] ?? tr.type}</td>
@@ -128,8 +145,10 @@
 								<td class="sm num hide-s">{#if tr.last}{when(tr.last)}{:else}<span class="mu">{t.never}</span>{/if}</td>
 								<td class="r">
 									<button class="btn ghost small" aria-label={t.runNowOf(tr.id)} disabled={busy !== '' || !running} onclick={() => act(s.path + tr.id, () => schedulesApi.runNow(s.path, tr.id), t.queued(tr.id))}><Icon name="play" size={14} /><span class="lbl">{t.runNow}</span></button>
+									<button class="btn ghost small" aria-label={t.deleteOf(tr.id)} disabled={busy !== ''} onclick={() => (confirming = s.path + tr.id)}><Icon name="trash" size={14} /></button>
 								</td>
 							</tr>
+							{/if}
 						{/each}
 					</tbody>
 				</table>
@@ -194,7 +213,15 @@
 		white-space: nowrap;
 	}
 	.w-act {
-		width: 120px;
+		width: 180px;
+	}
+	.confirm td {
+		background: var(--ert);
+	}
+	.ask {
+		display: flex;
+		align-items: center;
+		gap: 8px;
 	}
 	.table .r {
 		text-align: right;
@@ -232,7 +259,7 @@
 			width: 38%;
 		}
 		.w-act {
-			width: 72px;
+			width: 112px;
 		}
 		.r .btn {
 			padding: 0 10px;

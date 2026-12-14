@@ -1,4 +1,5 @@
 import type { Schedule, ScheduleTrigger } from '#lib/api/types.ts';
+import { AgentEditor } from '#lib/agents/editor.svelte.ts';
 import { m } from '#lib/messages/en.ts';
 
 const t = m.schedules;
@@ -49,3 +50,31 @@ export const groups = (list: Schedule[]) =>
 			lastRun: s.lastRun,
 			rows: s.triggers.map((t) => ({ id: t.id, when: whenLabel(t), task: t.prompt ?? '', next: t.next, last: t.last, error: t.error }))
 		}));
+
+/** Where a trigger of the API sits in run.triggers: by name, else by what it does (app.TriggerID). */
+export function triggerIndex(triggers: unknown[], tr: ScheduleTrigger): number {
+	const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+	// The API has the values after ${VAR} expansion, the file before: a field with ${ matches any value.
+	const same = (file: unknown, api: unknown) => s(file).includes('${') || s(file) === s(api);
+	const hashed = /^[0-9a-f]{12}$/.test(tr.id); // else the id is a name
+	return triggers.findIndex((x) => {
+		const o = (x ?? {}) as Record<string, unknown>;
+		if (s(o.name) || !hashed) return same(o.name, tr.id);
+		return same(o.type, tr.type) && same(o.every, tr.every) && same(o.at, tr.at) && same(o.prompt, tr.prompt);
+	});
+}
+
+/** Removes a trigger from its manifest, with the version of the file: a conflict throws, never overwrites (M6.5-1). */
+export async function deleteTrigger(path: string, tr: ScheduleTrigger) {
+	const ed = new AgentEditor(path);
+	try {
+		await ed.load();
+		if (ed.error) throw new Error(ed.error);
+		const i = triggerIndex(ed.m.list(['run', 'triggers']), tr);
+		if (i < 0 || !ed.parses) throw new Error(t.triggerGone);
+		ed.edit((doc) => doc.removeAt(['run', 'triggers'], i));
+		if (!(await ed.save())) throw new Error(t.deleteConflict);
+	} finally {
+		ed.dispose();
+	}
+}

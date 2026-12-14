@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { agentsApi, ApiError } from '#lib/api/client.ts';
 import { sourceLabel } from '#lib/runs/runs.ts';
 import type { Run, Schedule, ScheduleTrigger } from '#lib/api/types.ts';
-import { groups, nextStarts, relative, stateTone, whenLabel } from './schedules.ts';
+import { deleteTrigger, groups, nextStarts, relative, stateTone, triggerIndex, whenLabel } from './schedules.ts';
+
+vi.mock('#lib/api/client.ts', async (orig) => ({
+	...(await orig<typeof import('#lib/api/client.ts')>()),
+	agentsApi: { get: vi.fn(), save: vi.fn(), check: vi.fn(async () => ({ problems: [] })) }
+}));
 
 describe('relative', () => {
 	const now = Date.parse('2026-12-14T10:00:00Z');
@@ -116,5 +122,47 @@ describe('groups', () => {
 				rows: [{ id: 'm', when: 'daily 07:00', task: 'morning', next: '', last: '', error: undefined }]
 			}
 		]);
+	});
+});
+
+describe('triggerIndex', () => {
+	const list = [{ type: 'every', every: '30m', prompt: 'a' }, { name: 'nightly', type: 'daily', at: '07:00' }, { type: 'every', every: '30m', prompt: 'b' }];
+	it('finds a named trigger by name and an unnamed one by what it does', () => {
+		expect(triggerIndex(list, { id: 'nightly', type: 'daily', next: '', last: '' })).toBe(1);
+		expect(triggerIndex(list, { id: '0123456789ab', type: 'every', every: '30m', prompt: 'b', next: '', last: '' })).toBe(2);
+		// A named row never takes an unnamed entry that does the same thing.
+		expect(triggerIndex(list, { id: 'renamed', type: 'every', every: '30m', prompt: 'b', next: '', last: '' })).toBe(-1);
+		expect(triggerIndex(list, { id: 'gone', type: 'daily', at: '07:00', next: '', last: '' })).toBe(-1);
+	});
+
+	it('matches a field written with ${VAR} against its expanded value', () => {
+		const vars = [{ type: 'every', every: '${EVERY}', prompt: 'digest for ${USER}' }, { name: '${NAME}', type: 'daily', at: '07:00' }];
+		expect(triggerIndex(vars, { id: '0123456789ab', type: 'every', every: '1h', prompt: 'digest for ana', next: '', last: '' })).toBe(0);
+		expect(triggerIndex(vars, { id: 'nightly', type: 'daily', at: '07:00', next: '', last: '' })).toBe(1);
+	});
+});
+
+describe('deleteTrigger', () => {
+	const text = 'name: digest\nrun:\n  # every half hour\n  triggers:\n    - type: every # fast\n      every: 30m\n    - name: nightly\n      type: daily\n      at: "07:00"\n';
+	const nightly: ScheduleTrigger = { id: 'nightly', type: 'daily', at: '07:00', next: '', last: '' };
+
+	it('removes only that entry, keeps the comments and saves with the loaded version', async () => {
+		vi.mocked(agentsApi.get).mockResolvedValue({ path: 'd.yaml', text, version: 'v1', problems: [] } as never);
+		vi.mocked(agentsApi.save).mockImplementation(async (_p, b) => ({ path: 'd.yaml', text: b.text, version: 'v2', problems: [] }) as never);
+		await deleteTrigger('d.yaml', nightly);
+		expect(agentsApi.save).toHaveBeenCalledWith('d.yaml', {
+			text: 'name: digest\nrun:\n  # every half hour\n  triggers:\n    - type: every # fast\n      every: 30m\n',
+			version: 'v1',
+			force: false
+		});
+	});
+
+	it('throws on a conflict and when the trigger is no longer in the file', async () => {
+		vi.mocked(agentsApi.get).mockResolvedValue({ path: 'd.yaml', text, version: 'v1', problems: [] } as never);
+		vi.mocked(agentsApi.save).mockRejectedValue(new ApiError(409, 'changed'));
+		await expect(deleteTrigger('d.yaml', nightly)).rejects.toThrow('nothing was removed');
+		vi.mocked(agentsApi.save).mockClear();
+		await expect(deleteTrigger('d.yaml', { ...nightly, id: 'other' })).rejects.toThrow('no longer in the file');
+		expect(agentsApi.save).not.toHaveBeenCalled();
 	});
 });

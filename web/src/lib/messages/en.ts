@@ -416,7 +416,14 @@ export const en = {
 		editRun: 'Edit triggers',
 		emptyTitle: 'No agent has a trigger',
 		emptyBody: 'Add a trigger in the Start block of an agent to run it on a schedule or from a webhook.',
-		openAgents: 'Open agents'
+		openAgents: 'Open agents',
+		deleteOf: (id: string) => `Delete ${id}`,
+		confirmDelete: (when: string, file: string) => `Delete ${when}? It is removed from ${file}.`,
+		cancel: 'Cancel',
+		delete: 'Delete',
+		deleted: (when: string) => `Deleted ${when}.`,
+		deleteConflict: 'The file changed while deleting: nothing was removed. Try again.',
+		triggerGone: 'This trigger is no longer in the file.'
 	},
 	approvals: {
 		title: 'Approvals',
