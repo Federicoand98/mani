@@ -1,4 +1,5 @@
 import type { Schedule, ScheduleTrigger } from '#lib/api/types.ts';
+import { agentsApi } from '#lib/api/client.ts';
 import { AgentEditor } from '#lib/agents/editor.svelte.ts';
 import { m } from '#lib/messages/en.ts';
 
@@ -74,6 +75,64 @@ export async function deleteTrigger(path: string, tr: ScheduleTrigger) {
 		if (i < 0 || !ed.parses) throw new Error(t.triggerGone);
 		ed.edit((doc) => doc.removeAt(['run', 'triggers'], i));
 		if (!(await ed.save())) throw new Error(t.deleteConflict);
+	} finally {
+		ed.dispose();
+	}
+}
+
+/** What the "New schedule" dialog asks (M6.5-2). Only the fields of its type are written. */
+export interface TriggerDraft {
+	type: 'every' | 'daily' | 'webhook';
+	every: string;
+	at: string;
+	addr: string;
+	path: string;
+	prompt: string;
+}
+
+// Go's time.ParseDuration, without a sign: "30m", "1h30m", "1.5h"; null when it does not parse.
+const UNIT: Record<string, number> = { ns: 1, us: 1e3, µs: 1e3, ms: 1e6, s: 1e9, m: 6e10, h: 3.6e12 };
+function durationNs(v: string): number | null {
+	if (!/^((\d+(\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h))+$/.test(v)) return null;
+	let ns = 0;
+	for (const [, n, , u] of v.matchAll(/(\d+(\.\d*)?|\.\d+)(ns|us|µs|ms|s|m|h)/g)) ns += Number(n) * UNIT[u];
+	return ns;
+}
+
+/** The first wrong field of a draft, as manifest.Validate and the daemon would find it; null when it is fine. */
+export function draftError(d: TriggerDraft): { field: keyof TriggerDraft; message: string } | null {
+	const ns = durationNs(d.every.trim());
+	// Below 1ns Go truncates to 0 (a ticker of 0 panics); past ~2562047h it overflows.
+	if (d.type === 'every' && (ns === null || ns < 1 || ns >= 2 ** 63)) return { field: 'every', message: t.badEvery };
+	if (d.type === 'daily' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(d.at)) return { field: 'at', message: t.badAt };
+	if (d.type === 'webhook' && !d.path.trim().startsWith('/')) return { field: 'path', message: t.badPath };
+	if (!d.prompt.trim()) return { field: 'prompt', message: t.noTask };
+	return null;
+}
+
+/** Appends a trigger to run.triggers: checked by mani, saved with the version of the file; a conflict throws (M6.5-2). */
+export async function addTrigger(path: string, d: TriggerDraft) {
+	const entry: Record<string, string> = { type: d.type };
+	if (d.type === 'every') entry.every = d.every.trim();
+	if (d.type === 'daily') entry.at = d.at;
+	if (d.type === 'webhook') {
+		if (d.addr.trim()) entry.addr = d.addr.trim();
+		entry.path = d.path.trim();
+	}
+	entry.prompt = d.prompt.trim();
+	const ed = new AgentEditor(path);
+	try {
+		await ed.load();
+		if (ed.error) throw new Error(ed.error);
+		if (!ed.parses) throw new Error(t.notParsing);
+		// Same type, when and task as an unnamed trigger: the same app.TriggerID, so one state for both.
+		const same = (o: Record<string, unknown>) =>
+			!o.name && o.type === entry.type && String(o.every ?? '') === (entry.every ?? '') && String(o.at ?? '') === (entry.at ?? '') && String(o.prompt ?? '') === entry.prompt;
+		if (ed.m.list(['run', 'triggers']).some((x) => same((x ?? {}) as Record<string, unknown>))) throw new Error(t.duplicate);
+		ed.edit((doc) => doc.push(['run', 'triggers'], entry));
+		const { problems } = await agentsApi.check(ed.text, path);
+		if (problems.length) throw new Error(problems[0].message);
+		if (!(await ed.save())) throw new Error(t.addConflict);
 	} finally {
 		ed.dispose();
 	}

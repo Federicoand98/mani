@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { agentsApi, ApiError } from '#lib/api/client.ts';
 import { sourceLabel } from '#lib/runs/runs.ts';
 import type { Run, Schedule, ScheduleTrigger } from '#lib/api/types.ts';
-import { deleteTrigger, groups, nextStarts, relative, stateTone, triggerIndex, whenLabel } from './schedules.ts';
+import { addTrigger, deleteTrigger, draftError, groups, nextStarts, relative, stateTone, triggerIndex, whenLabel } from './schedules.ts';
 
 vi.mock('#lib/api/client.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/api/client.ts')>()),
@@ -164,5 +164,65 @@ describe('deleteTrigger', () => {
 		vi.mocked(agentsApi.save).mockClear();
 		await expect(deleteTrigger('d.yaml', { ...nightly, id: 'other' })).rejects.toThrow('no longer in the file');
 		expect(agentsApi.save).not.toHaveBeenCalled();
+	});
+});
+
+describe('draftError', () => {
+	const d = { type: 'every' as const, every: '30m', at: '07:00', addr: '', path: '/hook', prompt: 'Check the inbox.' };
+	it('accepts what the daemon accepts', () => {
+		expect(draftError(d)).toBeNull();
+		expect(draftError({ ...d, every: '1h30m' })).toBeNull();
+		expect(draftError({ ...d, type: 'daily' })).toBeNull();
+		expect(draftError({ ...d, type: 'webhook', addr: ':8080' })).toBeNull();
+	});
+	it('names the field that is wrong', () => {
+		expect(draftError({ ...d, every: '30' })?.field).toBe('every');
+		expect(draftError({ ...d, every: '0m' })?.field).toBe('every');
+		expect(draftError({ ...d, every: '0.5ns' })?.field).toBe('every');
+		expect(draftError({ ...d, every: '3000000h' })?.field).toBe('every');
+		expect(draftError({ ...d, type: 'daily', at: '25:00' })?.field).toBe('at');
+		expect(draftError({ ...d, type: 'daily', at: '' })?.field).toBe('at');
+		expect(draftError({ ...d, type: 'webhook', path: 'hook' })?.field).toBe('path');
+		expect(draftError({ ...d, prompt: '  ' })?.field).toBe('prompt');
+	});
+});
+
+describe('addTrigger', () => {
+	const text = 'name: digest\nrun:\n  # every half hour\n  triggers:\n    - type: every # fast\n      every: 30m\n';
+	const daily = { type: 'daily' as const, every: '', at: '07:00', addr: '', path: '', prompt: 'Morning digest.' };
+
+	it('appends the entry, keeps the comments, checks it and saves with the loaded version', async () => {
+		vi.mocked(agentsApi.get).mockResolvedValue({ path: 'd.yaml', text, version: 'v1', problems: [] } as never);
+		vi.mocked(agentsApi.check).mockResolvedValue({ problems: [] });
+		vi.mocked(agentsApi.save).mockImplementation(async (_p, b) => ({ path: 'd.yaml', text: b.text, version: 'v2', problems: [] }) as never);
+		await addTrigger('d.yaml', daily);
+		const want = text + '    - type: daily\n      at: 07:00\n      prompt: Morning digest.\n';
+		expect(agentsApi.check).toHaveBeenCalledWith(want, 'd.yaml');
+		expect(agentsApi.save).toHaveBeenCalledWith('d.yaml', { text: want, version: 'v1', force: false });
+	});
+
+	it('writes only the fields of its type, and creates run.triggers when missing', async () => {
+		vi.mocked(agentsApi.get).mockResolvedValue({ path: 'w.yaml', text: 'name: w\n', version: 'v1', problems: [] } as never);
+		vi.mocked(agentsApi.check).mockResolvedValue({ problems: [] });
+		vi.mocked(agentsApi.save).mockImplementation(async (_p, b) => ({ path: 'w.yaml', text: b.text, version: 'v2', problems: [] }) as never);
+		await addTrigger('w.yaml', { type: 'webhook', every: '30m', at: '07:00', addr: '', path: '/mail', prompt: 'Sort it.' });
+		const saved = vi.mocked(agentsApi.save).mock.lastCall![1].text;
+		expect(saved).toContain('type: webhook');
+		expect(saved).toContain('path: /mail');
+		expect(saved).not.toContain('every');
+		expect(saved).not.toContain('addr');
+	});
+
+	it('throws on a problem from mani and on a conflict, never saving over the file', async () => {
+		vi.mocked(agentsApi.get).mockResolvedValue({ path: 'd.yaml', text, version: 'v1', problems: [] } as never);
+		vi.mocked(agentsApi.save).mockClear();
+		vi.mocked(agentsApi.check).mockResolvedValue({ problems: [{ path: 'run.triggers[1].path', line: 7, message: 'run.triggers[1].path: "/hook" declared twice' }] });
+		await expect(addTrigger('d.yaml', daily)).rejects.toThrow('declared twice');
+		expect(agentsApi.save).not.toHaveBeenCalled();
+		vi.mocked(agentsApi.check).mockResolvedValue({ problems: [] });
+		vi.mocked(agentsApi.save).mockRejectedValue(new ApiError(409, 'changed'));
+		await expect(addTrigger('d.yaml', daily)).rejects.toThrow('nothing was added');
+		await expect(addTrigger('d.yaml', { ...daily, type: 'every', every: '30m', prompt: '' })).rejects.toThrow('same time and task');
+		expect(vi.mocked(agentsApi.save).mock.lastCall![1].force).toBe(false);
 	});
 });

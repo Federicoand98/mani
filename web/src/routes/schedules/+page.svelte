@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { schedulesApi } from '#lib/api/client.ts';
-	import type { Schedule } from '#lib/api/types.ts';
+	import { agentsApi, schedulesApi } from '#lib/api/client.ts';
+	import type { AgentSummary, Schedule } from '#lib/api/types.ts';
 	import Icon from '#lib/components/Icon.svelte';
+	import NewScheduleDialog from '#lib/components/NewScheduleDialog.svelte';
 	import { m } from '#lib/messages/en.ts';
 	import { sourceLabel, when } from '#lib/runs/runs.ts';
 	import { deleteTrigger, relative, stateTone, whenLabel } from '#lib/schedules/schedules.ts';
@@ -21,6 +22,18 @@
 	let confirming = $state('');
 	/** Deleted rows, hidden until the daemon rescans the file and the list drops them. */
 	let gone = $state<string[]>([]);
+
+	let adding = $state(false);
+	let agents = $state<AgentSummary[]>([]);
+
+	async function openNew() {
+		try {
+			agents = (await agentsApi.list()).agents;
+			adding = true;
+		} catch (e) {
+			toast((e as Error).message);
+		}
+	}
 
 	let seq = 0;
 
@@ -76,10 +89,15 @@
 
 <svelte:head><title>{pageTitle(t.title)}</title></svelte:head>
 
-<div>
-	<h1>{t.title}</h1>
-	<p class="sm mu">{t.subtitle}</p>
+<div class="head">
+	<div>
+		<h1>{t.title}</h1>
+		<p class="sm mu">{t.subtitle}</p>
+	</div>
+	<button class="btn primary" onclick={openNew}><Icon name="plus" size={16} />{t.add}</button>
 </div>
+
+<NewScheduleDialog bind:open={adding} {agents} onadded={(msg) => (toast(msg), load())} />
 
 {#if error}
 	<div class="banner error" role="alert"><Icon name="warn" /><span>{error}</span></div>
@@ -177,6 +195,13 @@
 {/if}
 
 <style>
+	.head {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 12px;
+		flex-wrap: wrap;
+	}
 	.h3 {
 		font-size: 16px;
 		line-height: 24px;

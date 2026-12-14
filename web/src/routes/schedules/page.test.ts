@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
 import type { Schedule } from '#lib/api/types.ts';
-import { schedulesApi } from '#lib/api/client.ts';
+import { agentsApi, schedulesApi } from '#lib/api/client.ts';
 import { app, toasts } from '#lib/state.svelte.ts';
-import { deleteTrigger } from '#lib/schedules/schedules.ts';
+import { addTrigger, deleteTrigger } from '#lib/schedules/schedules.ts';
 
 const schedules: Schedule[] = [
 	{
@@ -44,11 +44,20 @@ const schedules: Schedule[] = [
 ];
 
 vi.mock('#lib/api/client.ts', () => ({
+	agentsApi: {
+		list: vi.fn(async () => ({
+			agents: [
+				{ path: 'agents/digest.yaml', name: 'digest', status: 'ok' },
+				{ path: 'bad.yaml', name: 'bad', status: 'problems' }
+			]
+		}))
+	},
 	schedulesApi: { list: vi.fn(async () => ({ schedules })), pause: vi.fn(), resume: vi.fn(), runNow: vi.fn() }
 }));
 vi.mock('#lib/schedules/schedules.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/schedules/schedules.ts')>()),
-	deleteTrigger: vi.fn()
+	deleteTrigger: vi.fn(),
+	addTrigger: vi.fn()
 }));
 
 let component: ReturnType<typeof createClassComponent> | undefined;
@@ -180,4 +189,46 @@ it('shows the error of a refused delete in a toast and keeps the question open',
 	await settle();
 	expect(toasts.map((t) => t.text).join()).toContain('nothing was removed');
 	expect(card('sleepy').textContent).toContain('It is removed from sleepy.yaml');
+});
+
+it('adds a schedule from the dialog: only valid agents, fields checked before saving (M6.5-2)', async () => {
+	await render();
+	button(document.body, 'New schedule').click();
+	await settle();
+	const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+	expect([...dialog.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['digest']);
+	expect(agentsApi.list).toHaveBeenCalled();
+
+	const every = dialog.querySelector('#ns-every') as HTMLInputElement;
+	every.value = '30';
+	every.dispatchEvent(new Event('input'));
+	(dialog.querySelector('form') as HTMLFormElement).requestSubmit();
+	await settle();
+	expect(dialog.querySelector('#ns-every-help')?.textContent).toContain('more than zero');
+	expect(addTrigger).not.toHaveBeenCalled();
+
+	button(dialog, 'Daily').click();
+	flushSync();
+	const task = dialog.querySelector('#ns-task') as HTMLTextAreaElement;
+	task.value = 'Morning digest.';
+	task.dispatchEvent(new Event('input'));
+	(dialog.querySelector('form') as HTMLFormElement).requestSubmit();
+	await settle();
+	expect(addTrigger).toHaveBeenCalledWith('agents/digest.yaml', expect.objectContaining({ type: 'daily', at: '07:00', prompt: 'Morning digest.' }));
+	expect(toasts.map((t) => t.text).join()).toContain('Added daily 07:00 to digest.');
+	await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it('keeps the dialog open with the error of a refused add', async () => {
+	vi.mocked(addTrigger).mockRejectedValueOnce(new Error('The file changed while adding: nothing was added. Try again.'));
+	await render();
+	button(document.body, 'New schedule').click();
+	await settle();
+	const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+	const task = dialog.querySelector('#ns-task') as HTMLTextAreaElement;
+	task.value = 'Check.';
+	task.dispatchEvent(new Event('input'));
+	(dialog.querySelector('form') as HTMLFormElement).requestSubmit();
+	await settle();
+	expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('nothing was added');
 });
