@@ -110,6 +110,12 @@ export const runsApi = {
 		call<RunDetail>('GET', '/runs/' + encodeURIComponent(id) + (after >= 0 ? '?after=' + after : ''), undefined, signal)
 };
 
+// The agent's path is one segment: the server decodes %2F inside it.
+const sc = (path: string) => '/schedules/' + encodeURIComponent(path);
 export const schedulesApi = {
-	list: (signal?: AbortSignal) => call<ScheduleList>('GET', '/schedules', undefined, signal)
+	list: (signal?: AbortSignal) => call<ScheduleList>('GET', '/schedules', undefined, signal),
+	pause: (path: string) => call<null>('POST', sc(path) + '/pause'),
+	resume: (path: string) => call<null>('POST', sc(path) + '/resume'),
+	runNow: (path: string, trigger: string) =>
+		call<null>('POST', sc(path) + '/' + encodeURIComponent(trigger) + '/run')
 };

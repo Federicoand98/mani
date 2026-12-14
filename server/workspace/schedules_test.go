@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,5 +145,113 @@ func TestSchedules_AnAgentWithoutANameFindsItsLastRun(t *testing.T) {
 	a := e.schedules()["anon.yaml"]
 	if a.Agent != "anon" || a.LastRun == nil || a.LastRun.ID != "n1" {
 		t.Errorf("agent = %q, last run = %+v, want anon with n1", a.Agent, a.LastRun)
+	}
+}
+
+func TestSchedules_PauseAndResumeAreSavedAndApplied(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "sub/a.yaml", triggered("a", "1h"))
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "sub/a.yaml"))
+
+	if code := e.api("POST", "/api/schedules/sub%2Fa.yaml/pause", "", nil); code != 204 {
+		t.Fatalf("pause: %d", code)
+	}
+	if got, _ := e.srv.daemons.paused(); !got["sub/a.yaml"] {
+		t.Errorf("schedules.json = %v, want sub/a.yaml paused", got)
+	}
+	eventually(t, "a paused", func() bool {
+		st, ok := hostState(e, "sub/a.yaml")
+		return ok && st.State == "paused" && st.Daemon == nil
+	})
+	if code := e.api("POST", "/api/schedules/sub%2Fa.yaml/pause", "", nil); code != 204 {
+		t.Errorf("pause twice: %d", code)
+	}
+
+	if code := e.api("POST", "/api/schedules/sub%2Fa.yaml/resume", "", nil); code != 204 {
+		t.Fatalf("resume: %d", code)
+	}
+	if got, _ := e.srv.daemons.paused(); got["sub/a.yaml"] {
+		t.Errorf("schedules.json = %v, want nothing paused", got)
+	}
+	eventually(t, "a active again", activeWithNext(e, "sub/a.yaml"))
+}
+
+func TestSchedules_PauseRejectsUnknownAgentsAndPathsOutside(t *testing.T) {
+	e := newAgentEnv(t) // agent.yaml has no triggers
+	for path, want := range map[string]int{
+		"/api/schedules/agent.yaml/pause":    404,
+		"/api/schedules/missing.yaml/resume": 404,
+		"/api/schedules/..%2Fout.yaml/pause": 400,
+		"/api/schedules/notes.txt/pause":     400,
+		"/api/schedules/agent.yaml/x/run":    404,
+		"/api/schedules/..%2Fout.yaml/x/run": 400,
+	} {
+		if code := e.api("POST", path, "", nil); code != want {
+			t.Errorf("POST %s: %d, want %d", path, code, want)
+		}
+	}
+}
+
+func TestSchedules_RunNowQueuesATaskOfTheTrigger(t *testing.T) {
+	e := newAgentEnv(t)
+	started, release := slowOllama(t)
+	defer close(release)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+"    - { type: daily, at: \"09:00\", prompt: \"morning\", name: morning }\n")
+	e.srv.daemons.scan()
+	eventually(t, "a active", func() bool { st, ok := hostState(e, "a.yaml"); return ok && st.State == "active" })
+
+	if code := e.api("POST", "/api/schedules/a.yaml/nope/run", "", nil); code != 404 {
+		t.Errorf("unknown trigger: %d, want 404", code)
+	}
+	if code := e.api("POST", "/api/schedules/a.yaml/morning/run", "", nil); code != 202 {
+		t.Fatalf("run now: %d", code)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("run now started no run")
+	}
+}
+
+func TestSchedules_RunNowNeedsARunningDaemon(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+"    - { type: daily, at: \"09:00\", prompt: \"morning\", name: morning }\n")
+	write(t, e.dir, ".mani/schedules.json", `{"paused":["a.yaml"]}`)
+	e.srv.daemons.scan()
+	eventually(t, "a paused", func() bool { st, ok := hostState(e, "a.yaml"); return ok && st.State == "paused" })
+	if code := e.api("POST", "/api/schedules/a.yaml/morning/run", "", nil); code != 409 {
+		t.Errorf("run now on a paused agent: %d, want 409", code)
+	}
+}
+
+func TestSchedules_RunNowOnALockedAgentIsAConflict(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "held.yaml", triggered("held", "1h"))
+	lp, _ := scheduler.LockPath(filepath.Join(e.dir, "held.yaml"))
+	other, err := scheduler.AcquireLock(lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	e.srv.daemons.scan()
+	eventually(t, "held locked", func() bool { st, ok := hostState(e, "held.yaml"); return ok && st.State == "locked" })
+	id := e.schedules()["held.yaml"].Triggers[0].ID
+	if code := e.api("POST", "/api/schedules/held.yaml/"+id+"/run", "", nil); code != 409 {
+		t.Errorf("run now on a locked agent: %d, want 409", code)
+	}
+}
+
+func TestSchedules_PauseKeepsAnUnreadableFile(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h"))
+	e.srv.daemons.scan()
+	eventually(t, "a listed", func() bool { _, ok := hostState(e, "a.yaml"); return ok })
+	write(t, e.dir, ".mani/schedules.json", `{"paused":["b.yaml"`)
+	if code := e.api("POST", "/api/schedules/a.yaml/pause", "", nil); code != 500 {
+		t.Errorf("pause with a broken schedules.json: %d, want 500", code)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, ".mani/schedules.json")); string(b) != `{"paused":["b.yaml"` {
+		t.Errorf("schedules.json rewritten: %s", b)
 	}
 }

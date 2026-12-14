@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -89,4 +90,55 @@ func lastTriggerRun(opened []*journalSrc, name, rel string) *Run {
 		}
 	}
 	return best
+}
+
+// scheduled resolves the {agent} of a schedules route to an agent with triggers.
+func (s *Server) scheduled(w http.ResponseWriter, r *http.Request) (hostedStatus, bool) {
+	rel := r.PathValue("agent")
+	if _, err := s.resolve(rel, true); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return hostedStatus{}, false
+	}
+	h, ok := s.daemons.lookup(rel)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no agent with run.triggers at "+rel)
+	}
+	return h, ok
+}
+
+// handlePauseSchedule: POST /api/schedules/{agent}/pause and /resume (M6-5).
+func (s *Server) handlePauseSchedule(paused bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		h, ok := s.scheduled(w, r)
+		if !ok {
+			return
+		}
+		if err := s.daemons.setPaused(h.Agent, paused); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// handleRunSchedule: POST /api/schedules/{agent}/{trigger}/run, a task with
+// source=manual in the agent's queue (M6-8).
+func (s *Server) handleRunSchedule(w http.ResponseWriter, r *http.Request) {
+	h, ok := s.scheduled(w, r)
+	if !ok {
+		return
+	}
+	if h.Daemon == nil {
+		writeError(w, http.StatusConflict, "the agent is "+h.State+": its daemon is not running")
+		return
+	}
+	err := h.Daemon.RunNow(r.PathValue("trigger"))
+	switch {
+	case errors.Is(err, app.ErrUnknownTrigger):
+		writeError(w, http.StatusNotFound, err.Error())
+	case err != nil: // a webhook without a prompt, or the queue failed
+		writeError(w, http.StatusConflict, err.Error())
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
 }

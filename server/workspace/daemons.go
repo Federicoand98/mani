@@ -29,6 +29,7 @@ type daemonHost struct {
 	ctx       context.Context // the daemons' tasks; cancelled by stop
 	cancel    context.CancelFunc
 	mu        sync.Mutex
+	pauseMu   sync.Mutex // schedules.json: read, change, write
 	m         map[string]*hosted
 	wg        sync.WaitGroup               // replacements in flight
 	halting   func(rel string, drain bool) // test hook: a daemon is stopping
@@ -85,7 +86,9 @@ func (h *daemonHost) scan() {
 	if h.ctx.Err() != nil {
 		return
 	}
-	paused := h.paused()
+	h.pauseMu.Lock() // a Pause saved mid-scan must not be undone by this scan's older read
+	defer h.pauseMu.Unlock()
+	paused, _ := h.paused()
 	gen := h.s.agents.generation()
 	seen := map[string]bool{}
 	_ = h.s.eachManifest(func(rel, abs string, data []byte, _ time.Time) {
@@ -258,20 +261,70 @@ func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paus
 	return e
 }
 
-// paused reads the agents paused in Schedules (M6-5).
-func (h *daemonHost) paused() map[string]bool {
+// paused reads the agents paused in Schedules (M6-5); no file is no pause.
+func (h *daemonHost) paused() (map[string]bool, error) {
 	var f struct {
 		Paused []string `json:"paused"`
 	}
 	b, err := os.ReadFile(filepath.Join(h.s.opt.Dir, ".mani", "schedules.json"))
 	if err == nil {
-		_ = json.Unmarshal(b, &f)
+		err = json.Unmarshal(b, &f)
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
 	}
 	out := map[string]bool{}
 	for _, p := range f.Paused {
 		out[p] = true
 	}
-	return out
+	return out, err
+}
+
+// setPaused saves the pause of rel in schedules.json and applies it now.
+func (h *daemonHost) setPaused(rel string, paused bool) error {
+	h.pauseMu.Lock()
+	all, err := h.paused()
+	if err != nil { // rewriting it would resume every other paused agent
+		h.pauseMu.Unlock()
+		return fmt.Errorf("schedules.json: %w", err)
+	}
+	if all[rel] == paused {
+		h.pauseMu.Unlock()
+		return nil
+	}
+	all[rel] = paused
+	f := struct {
+		Paused []string `json:"paused"`
+	}{Paused: []string{}}
+	for p, on := range all {
+		if on {
+			f.Paused = append(f.Paused, p)
+		}
+	}
+	sort.Strings(f.Paused)
+	b, _ := json.MarshalIndent(f, "", "  ")
+	path := filepath.Join(h.s.opt.Dir, ".mani", "schedules.json")
+	err = os.MkdirAll(filepath.Dir(path), 0o755)
+	if err == nil {
+		if err = os.WriteFile(path+".tmp", b, 0o644); err == nil {
+			err = os.Rename(path+".tmp", path)
+		}
+	}
+	h.pauseMu.Unlock()
+	if err != nil {
+		return err
+	}
+	h.scan()
+	return nil
+}
+
+// lookup is the daemon of rel as status lists it.
+func (h *daemonHost) lookup(rel string) (hostedStatus, bool) {
+	for _, st := range h.status() {
+		if st.Agent == rel {
+			return st, true
+		}
+	}
+	return hostedStatus{}, false
 }
 
 func (h *daemonHost) status() []hostedStatus {
