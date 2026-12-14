@@ -370,3 +370,27 @@ export interface QueueStats {
   running: number /* int */;
   failed: number /* int */;
 }
+/**
+ * ApprovalList is every "ask" of the folder's daemons waiting for a Decision,
+ * oldest first (M6-2, M6-9).
+ */
+export interface ApprovalList {
+  approvals: Approval[];
+}
+export interface Approval {
+  id: string;
+  agent: string; // identity.name, else the file name
+  path: string; // the manifest, relative to the folder; "" when unknown
+  runId: string;
+  tool: string;
+  risk: string;
+  preview: string;
+  expires: string;
+}
+/**
+ * ApprovalDecision is the body of POST /api/approvals/{id}: only for this
+ * call; widening the permissions is a policy edit (M6-9).
+ */
+export interface ApprovalDecision {
+  decision: 'allow' | 'deny';
+}

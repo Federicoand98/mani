@@ -1,5 +1,7 @@
 import type {
 	AgentFile,
+	ApprovalDecision,
+	ApprovalList,
 	AgentList,
 	AgentWrite,
 	APIError,
@@ -118,4 +120,10 @@ export const schedulesApi = {
 	resume: (path: string) => call<null>('POST', sc(path) + '/resume'),
 	runNow: (path: string, trigger: string) =>
 		call<null>('POST', sc(path) + '/' + encodeURIComponent(trigger) + '/run')
+};
+
+export const approvalsApi = {
+	list: (signal?: AbortSignal) => call<ApprovalList>('GET', '/approvals', undefined, signal),
+	decide: (id: string, decision: ApprovalDecision['decision']) =>
+		call<null>('POST', '/approvals/' + encodeURIComponent(id), { decision } satisfies ApprovalDecision)
 };

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, call } from './client.ts';
+import { api, ApiError, approvalsApi, call } from './client.ts';
 
 function respond(status: number, body: unknown) {
 	return vi.fn().mockResolvedValue(new Response(body === undefined ? null : JSON.stringify(body), { status }));
@@ -52,5 +52,17 @@ describe('call', () => {
 		vi.stubGlobal('fetch', f);
 		await api.models('a/b');
 		expect(f.mock.calls[0][0]).toBe('/api/providers/a%2Fb/models');
+	});
+});
+
+describe('approvalsApi', () => {
+	it('posts the decision for one request', async () => {
+		const f = respond(204, undefined);
+		vi.stubGlobal('fetch', f);
+		await approvalsApi.decide('a/b', 'deny');
+		const [url, init] = f.mock.calls[0];
+		expect(url).toBe('/api/approvals/a%2Fb');
+		expect(init.method).toBe('POST');
+		expect(JSON.parse(init.body)).toEqual({ decision: 'deny' });
 	});
 });

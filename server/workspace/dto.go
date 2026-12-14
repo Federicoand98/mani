@@ -354,3 +354,26 @@ type QueueStats struct {
 	Running int `json:"running"`
 	Failed  int `json:"failed"`
 }
+
+// ApprovalList is every "ask" of the folder's daemons waiting for a Decision,
+// oldest first (M6-2, M6-9).
+type ApprovalList struct {
+	Approvals []Approval `json:"approvals"`
+}
+
+type Approval struct {
+	ID      string `json:"id"`
+	Agent   string `json:"agent"` // identity.name, else the file name
+	Path    string `json:"path"`  // the manifest, relative to the folder; "" when unknown
+	RunID   string `json:"runId"`
+	Tool    string `json:"tool"`
+	Risk    string `json:"risk"`
+	Preview string `json:"preview"`
+	Expires string `json:"expires"`
+}
+
+// ApprovalDecision is the body of POST /api/approvals/{id}: only for this
+// call; widening the permissions is a policy edit (M6-9).
+type ApprovalDecision struct {
+	Decision string `json:"decision" tstype:"'allow' | 'deny'"`
+}

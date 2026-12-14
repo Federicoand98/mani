@@ -87,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	s.api(mux, "POST /api/schedules/{agent}/pause", s.handlePauseSchedule(true))
 	s.api(mux, "POST /api/schedules/{agent}/resume", s.handlePauseSchedule(false))
 	s.api(mux, "POST /api/schedules/{agent}/{trigger}/run", s.handleRunSchedule)
+	s.api(mux, "GET /api/approvals", s.handleListApprovals)
+	s.api(mux, "POST /api/approvals/{id}", s.handleDecideApproval)
 	s.api(mux, "POST /api/drafts", s.handleCreateDraft)
 	s.api(mux, "GET /api/drafts/{id}/ws", s.handleDraftSocket)
 	s.api(mux, "DELETE /api/drafts/{id}", s.handleDeleteDraft)
