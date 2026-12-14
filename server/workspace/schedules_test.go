@@ -1,0 +1,148 @@
+package workspace
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Federicoand98/mani/internal/scheduler"
+	"github.com/Federicoand98/mani/journal"
+)
+
+func (e *chatEnv) schedules() map[string]Schedule {
+	e.t.Helper()
+	var l ScheduleList
+	if code := e.api("GET", "/api/schedules", "", &l); code != 200 {
+		e.t.Fatalf("GET /api/schedules: %d", code)
+	}
+	out := map[string]Schedule{}
+	for _, s := range l.Schedules {
+		out[s.Path] = s
+	}
+	return out
+}
+
+func TestSchedules_AnActiveAgentWithItsTriggersAndQueue(t *testing.T) {
+	e := newAgentEnv(t) // agent.yaml has no triggers
+	write(t, e.dir, "a.yaml", triggered("a", "1h"))
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+
+	all := e.schedules()
+	if _, ok := all["agent.yaml"]; ok {
+		t.Error("an agent without triggers is listed")
+	}
+	a, ok := all["a.yaml"]
+	if !ok {
+		t.Fatalf("a.yaml not listed: %+v", all)
+	}
+	if a.Agent != "a" || a.State != "active" || a.Error != "" {
+		t.Errorf("agent = %q, state = %q, error = %q", a.Agent, a.State, a.Error)
+	}
+	if len(a.Triggers) != 1 || a.Triggers[0].Type != "every" || a.Triggers[0].ID == "" || a.Triggers[0].Next == "" {
+		t.Errorf("triggers = %+v", a.Triggers)
+	}
+	if a.Queue.Durable || a.Queue.Path != "" || a.Queue.Stats == nil {
+		t.Errorf("queue = %+v, want in memory with counts", a.Queue)
+	}
+	if a.LastRun != nil {
+		t.Errorf("last run = %+v, want none", a.LastRun)
+	}
+}
+
+func TestSchedules_APausedAgentListsTheTriggersOfItsManifest(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+"    - { type: daily, at: \"09:00\", prompt: \"morning\", name: morning }\n")
+	write(t, e.dir, ".mani/schedules.json", `{"paused":["a.yaml"]}`)
+	e.srv.daemons.scan()
+	eventually(t, "a paused", func() bool { st, ok := hostState(e, "a.yaml"); return ok && st.State == "paused" })
+
+	a := e.schedules()["a.yaml"]
+	if a.State != "paused" || len(a.Triggers) != 2 {
+		t.Fatalf("state = %q, triggers = %+v", a.State, a.Triggers)
+	}
+	if tr := a.Triggers[1]; tr.ID != "morning" || tr.Type != "daily" || tr.Next != "" {
+		t.Errorf("second trigger = %+v", tr)
+	}
+	if a.Triggers[0].ID == "" {
+		t.Error("a trigger without a name has no id")
+	}
+	if a.Queue.Stats != nil {
+		t.Errorf("a paused agent has queue counts: %+v", a.Queue.Stats)
+	}
+}
+
+func TestSchedules_ADurableQueueGivesItsPath(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+"  scheduler:\n    path: state/a\n")
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+	q := e.schedules()["a.yaml"].Queue
+	if !q.Durable || q.Path != "state/a" || q.Stats == nil {
+		t.Errorf("queue = %+v", q)
+	}
+}
+
+func TestSchedules_LockedAndErrorCarryTheReason(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "held.yaml", triggered("held", "1h"))
+	lp, _ := scheduler.LockPath(filepath.Join(e.dir, "held.yaml"))
+	other, err := scheduler.AcquireLock(lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Release()
+	write(t, e.dir, "bad.yaml", triggered("bad", "nope"))
+	e.srv.daemons.scan()
+	eventually(t, "bad error", func() bool { st, ok := hostState(e, "bad.yaml"); return ok && st.State == "error" })
+	eventually(t, "held locked", func() bool { st, ok := hostState(e, "held.yaml"); return ok && st.State == "locked" })
+	all := e.schedules()
+	if b := all["bad.yaml"]; b.State != "error" || b.Error == "" {
+		t.Errorf("bad = %+v", b)
+	}
+	if h := all["held.yaml"]; h.State != "locked" || !strings.Contains(h.Error, "another mani process") {
+		t.Errorf("held = %+v", h)
+	}
+}
+
+func TestSchedules_TheLastOutcomeIsTheNewestTriggerRunOfTheAgent(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+jsonlAt("runs/a"))
+	j, err := journal.NewJSONL(filepath.Join(e.dir, "runs/a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(t, j,
+		fakeRun{id: "r1", agent: "a", source: "cron", status: "ok", at: 1 * time.Minute},
+		fakeRun{id: "r2", agent: "a", source: "manual", status: "error", at: 2 * time.Minute},
+		fakeRun{id: "r3", agent: "a", source: "web", status: "ok", at: 3 * time.Minute},  // a chat, not a trigger
+		fakeRun{id: "r4", agent: "b", source: "cron", status: "ok", at: 4 * time.Minute}, // another agent
+	)
+	_ = j.Close()
+	e.srv.daemons.scan()
+	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+
+	a := e.schedules()["a.yaml"]
+	if a.LastRun == nil || a.LastRun.ID != "r2" || a.LastRun.Status != "error" || a.LastRun.AgentPath != "a.yaml" {
+		t.Errorf("last run = %+v, want r2 (error)", a.LastRun)
+	}
+}
+
+func TestSchedules_AnAgentWithoutANameFindsItsLastRun(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "anon.yaml", strings.Replace(triggered("x", "1h"), "  name: x\n", "", 1)+jsonlAt("runs/anon"))
+	j, err := journal.NewJSONL(filepath.Join(e.dir, "runs/anon"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(t, j, fakeRun{id: "n1", agent: "", source: "daily", status: "ok", at: time.Minute})
+	_ = j.Close()
+	e.srv.daemons.scan()
+	eventually(t, "anon active", activeWithNext(e, "anon.yaml"))
+
+	a := e.schedules()["anon.yaml"]
+	if a.Agent != "anon" || a.LastRun == nil || a.LastRun.ID != "n1" {
+		t.Errorf("agent = %q, last run = %+v, want anon with n1", a.Agent, a.LastRun)
+	}
+}

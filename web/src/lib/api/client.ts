@@ -22,6 +22,7 @@ import type {
 	ProviderList,
 	RunDetail,
 	RunList,
+	ScheduleList,
 	TestResult
 } from './types.ts';
 
@@ -107,4 +108,8 @@ export const runsApi = {
 	list: (query: string, signal?: AbortSignal) => call<RunList>('GET', '/runs' + query, undefined, signal),
 	get: (id: string, after = -1, signal?: AbortSignal) =>
 		call<RunDetail>('GET', '/runs/' + encodeURIComponent(id) + (after >= 0 ? '?after=' + after : ''), undefined, signal)
+};
+
+export const schedulesApi = {
+	list: (signal?: AbortSignal) => call<ScheduleList>('GET', '/schedules', undefined, signal)
 };

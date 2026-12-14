@@ -317,3 +317,40 @@ type RunDetail struct {
 	Conversation      string         `json:"conversation"`
 	ConversationTitle string         `json:"conversationTitle"`
 }
+
+// ScheduleList is every agent of the folder with run.triggers (M6-5).
+type ScheduleList struct {
+	Schedules []Schedule `json:"schedules"`
+}
+
+// Schedule is one agent's trigger daemon in mani web.
+type Schedule struct {
+	Agent    string            `json:"agent"` // identity.name
+	Path     string            `json:"path"`  // the manifest, relative to the folder
+	State    string            `json:"state"` // "active", "paused", "locked" or "error"
+	Error    string            `json:"error,omitempty"`
+	Triggers []ScheduleTrigger `json:"triggers"`
+	Queue    ScheduleQueue     `json:"queue"`
+	LastRun  *Run              `json:"lastRun,omitempty"` // the newest run of the agent from a trigger or Run now
+}
+
+type ScheduleTrigger struct {
+	ID    string `json:"id"`
+	Type  string `json:"type"` // "every", "daily" or "webhook"
+	Next  string `json:"next"` // "" for a webhook and without a running daemon
+	Last  string `json:"last"`
+	Error string `json:"error,omitempty"` // why a webhook is not listening
+}
+
+// ScheduleQueue: in memory without run.scheduler.path, durable with it (M6-7).
+type ScheduleQueue struct {
+	Durable bool        `json:"durable"`
+	Path    string      `json:"path,omitempty"`  // as the manifest writes it
+	Stats   *QueueStats `json:"stats,omitempty"` // only while the daemon runs
+}
+
+type QueueStats struct {
+	Pending int `json:"pending"`
+	Running int `json:"running"`
+	Failed  int `json:"failed"`
+}

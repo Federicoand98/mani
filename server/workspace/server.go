@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	s.api(mux, "GET /api/runs", s.handleListRuns)
 	s.api(mux, "GET /api/runs/{id}", s.handleGetRun)
 	s.api(mux, "GET /api/templates", s.handleTemplates)
+	s.api(mux, "GET /api/schedules", s.handleListSchedules)
 	s.api(mux, "POST /api/drafts", s.handleCreateDraft)
 	s.api(mux, "GET /api/drafts/{id}/ws", s.handleDraftSocket)
 	s.api(mux, "DELETE /api/drafts/{id}", s.handleDeleteDraft)

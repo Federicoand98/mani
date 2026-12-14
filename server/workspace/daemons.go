@@ -38,7 +38,10 @@ type hosted struct {
 	version string // of the file the daemon was built from
 	gen     int    // of the saved settings it was built with
 	paused  bool
-	state   string // active, paused, locked, error
+	name    string                 // identity.name, "" when the manifest has none
+	trigs   []manifest.TriggerSpec // as declared: listed without a daemon too
+	queue   string                 // run.scheduler.path as written; "" in memory
+	state   string                 // active, paused, locked, error
 	err     string
 	retry   bool // an error from outside the file (provider, MCP server): the next scan tries again
 	d       *app.Daemon
@@ -48,8 +51,9 @@ type hosted struct {
 
 // hostedStatus is one agent's daemon as Schedules will show it.
 type hostedStatus struct {
-	Agent, State, Err string
-	Daemon            *app.Daemon
+	Agent, Name, State, Err, Queue string
+	Triggers                       []manifest.TriggerSpec
+	Daemon                         *app.Daemon
 }
 
 func newDaemonHost(s *Server) *daemonHost {
@@ -151,6 +155,7 @@ func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paus
 	if len(spec.Run.Triggers) == 0 {
 		return e // no state: not listed, and not checked again until saved
 	}
+	e.name, e.trigs, e.queue = spec.Identity.Name, spec.Run.Triggers, spec.Run.Scheduler.Path
 	fail := func(state, msg string) *hosted {
 		e.state, e.err = state, msg
 		return e
@@ -277,7 +282,8 @@ func (h *daemonHost) status() []hostedStatus {
 		if e.state == "" { // no triggers, or first start still in flight
 			continue
 		}
-		out = append(out, hostedStatus{Agent: rel, State: e.state, Err: e.err, Daemon: e.d})
+		out = append(out, hostedStatus{Agent: rel, Name: e.name, State: e.state, Err: e.err, Queue: e.queue,
+			Triggers: e.trigs, Daemon: e.d})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
 	return out

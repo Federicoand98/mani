@@ -217,7 +217,7 @@ func BuildDaemon(rt *Runtime, spec manifest.Spec, opts ...DaemonOption) (*Daemon
 	}
 
 	for _, t := range spec.Run.Triggers {
-		id := triggerID(t)
+		id := TriggerID(t)
 		switch t.Type {
 		case "every":
 			dur, err := time.ParseDuration(t.Every)

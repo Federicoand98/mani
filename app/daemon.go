@@ -630,7 +630,9 @@ func renderWebhookPrompt(template, body string) string {
 	return template + "\n\n" + body
 }
 
-func triggerID(spec manifest.TriggerSpec) string {
+// TriggerID is the id a trigger of the manifest gets in its Daemon: its name,
+// else a hash of what it does.
+func TriggerID(spec manifest.TriggerSpec) string {
 	if spec.Name != "" {
 		return spec.Name
 	}

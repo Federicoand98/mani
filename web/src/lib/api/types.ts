@@ -332,3 +332,41 @@ export interface RunDetail extends Run {
   conversation: string;
   conversationTitle: string;
 }
+/**
+ * ScheduleList is every agent of the folder with run.triggers (M6-5).
+ */
+export interface ScheduleList {
+  schedules: Schedule[];
+}
+/**
+ * Schedule is one agent's trigger daemon in mani web.
+ */
+export interface Schedule {
+  agent: string; // identity.name
+  path: string; // the manifest, relative to the folder
+  state: string; // "active", "paused", "locked" or "error"
+  error?: string;
+  triggers: ScheduleTrigger[];
+  queue: ScheduleQueue;
+  lastRun?: Run; // the newest run of the agent from a trigger or Run now
+}
+export interface ScheduleTrigger {
+  id: string;
+  type: string; // "every", "daily" or "webhook"
+  next: string; // "" for a webhook and without a running daemon
+  last: string;
+  error?: string; // why a webhook is not listening
+}
+/**
+ * ScheduleQueue: in memory without run.scheduler.path, durable with it (M6-7).
+ */
+export interface ScheduleQueue {
+  durable: boolean;
+  path?: string; // as the manifest writes it
+  stats?: QueueStats; // only while the daemon runs
+}
+export interface QueueStats {
+  pending: number /* int */;
+  running: number /* int */;
+  failed: number /* int */;
+}
