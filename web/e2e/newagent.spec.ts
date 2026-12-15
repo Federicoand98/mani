@@ -23,6 +23,7 @@ test('from a template to a working, saved agent, with a trial on the way', async
 	await page.getByRole('button', { name: 'Create agent', exact: true }).click();
 
 	await expect(page.getByRole('heading', { name: 'Your agent works' })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Start over' })).toBeEnabled();
 	const file = readFileSync(join(mani.home, 'handbook.yaml'), 'utf8');
 	expect(file).toContain('identity:                    # who thinks?');
 	expect(file).toContain('  name: handbook');
