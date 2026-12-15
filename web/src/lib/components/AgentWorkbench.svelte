@@ -8,6 +8,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import ResizablePanels from '#lib/components/ResizablePanels.svelte';
 	import TrialChat from '#lib/components/TrialChat.svelte';
+	import YamlPanel from '#lib/components/editor/YamlPanel.svelte';
+	import { m } from '#lib/messages/en.ts';
 
 	let {
 		st, title, primary, onprimary, busy = false, path, folder, blockers = [],
@@ -38,6 +40,22 @@
 	let workedText = $state('');
 	let workedFolder = $state('');
 	let epoch = 0;
+	// CodeMirror loads on the first visit to the YAML tab, then stays mounted.
+	let yamlOpened = $state(false);
+	let yaml: { gotoLine(n: number): void } | undefined = $state();
+	// A line to show: applied after the YAML pane is visible and CodeMirror has loaded.
+	let pendingLine = $state(0);
+	// On a phone only one pane shows: the YAML lives in the right one.
+	let pane = $state<'edit' | 'try'>('edit');
+	$effect(() => { if (preview === 'yaml') yamlOpened = true; });
+	$effect(() => {
+		if (preview !== 'yaml') pendingLine = 0;
+		else if (yaml && pendingLine) { yaml.gotoLine(pendingLine); pendingLine = 0; }
+	});
+	const toLine = $derived(preview === 'yaml' || !st.parses);
+	function showYaml(line = 0) {
+		preview = 'yaml'; pane = 'try'; pendingLine = line;
+	}
 
 	const advancedSections = $derived(file ? ADVANCED_SECTIONS : ADVANCED_SECTIONS.filter(([key]) => key !== 'file'));
 	const advanced = $derived(advancedSections.some(([key]) => key === section));
@@ -59,6 +77,7 @@
 		return { text, destination, folder: trialFolder };
 	}
 	function fix(p: Problem) {
+		if (toLine) return showYaml(p.line || 1);
 		const next = sectionFor(p);
 		// Without a File section, a problem of the file itself has no tab: show the agent.
 		section = next === 'file' && !file ? 'agent' : next;
@@ -100,7 +119,7 @@
 </header>
 {@render children?.()}
 {#if error}<p class="error-line help error" role="alert">{error}</p>{/if}
-<ResizablePanels>
+<ResizablePanels bind:mobile={pane}>
 	{#snippet left()}
 		{#if advanced}<div class="advanced-back"><button class="btn ghost small" onclick={() => (section = 'agent')}><Icon name="back" size={16} />Agent settings</button></div>{/if}
 		<div class="tabs" role="tablist" aria-label={advanced ? 'Advanced options' : 'Agent settings'}>
@@ -109,7 +128,8 @@
 			{/each}
 		</div>
 		<div class="form-scroll" id="setup-panel" role="tabpanel" aria-labelledby="setup-tab-{section}">
-			<fieldset disabled={busy} hidden={section === 'file'}>
+			{#if !st.parses && st.text}<div class="banner error parse"><Icon name="warn" /><span>{m.editor.noParse}</span><button class="btn secondary small" onclick={() => showYaml()}>{m.editor.editAsYaml}</button></div>{/if}
+			<fieldset disabled={busy || !st.parses} hidden={section === 'file'}>
 				<AgentSetup ed={st} section={section === 'file' ? 'agent' : section} onerrors={(errors) => (fieldErrors = errors)} />
 			</fieldset>
 			{#if section === 'file' && file}<div class="file-panel stack">{@render file()}</div>{/if}
@@ -117,7 +137,7 @@
 				<div class="validation" role="status">
 					{#each [...blockers, ...fieldErrors] as message, i (i)}<p>{message}</p>{/each}
 					{#if st.checkError}<p>{st.checkError}</p><button class="btn secondary small" onclick={() => st.check()}>Retry validation</button>{/if}
-					{#each st.problems as p, i (i)}<div><span>{p.message}</span><button class="btn ghost small" onclick={() => fix(p)}>Fix</button></div>{/each}
+					{#each st.problems as p, i (i)}<div><span>{p.message}</span><button class="btn ghost small" onclick={() => fix(p)}>{toLine ? m.editor.goToLine : 'Fix'}</button></div>{/each}
 				</div>
 			{/if}
 		</div>
@@ -143,7 +163,9 @@
 				<div class="trial-empty"><Icon name="agent" size={28} /><button class="btn primary" disabled={invalid || st.checking || starting} onclick={startTrial}>{starting ? 'Starting…' : 'Start trial'}</button><p class="help">Tools run for real. Trial history is not saved.</p></div>
 			{/if}
 		</div>
-		<div class="yaml-preview" id="yaml-preview" role="tabpanel" aria-labelledby="preview-tab-yaml" tabindex="0" hidden={preview !== 'yaml'}><pre>{st.text}</pre></div>
+		<div class="yaml-preview" id="yaml-preview" role="tabpanel" aria-labelledby="preview-tab-yaml" hidden={preview !== 'yaml'}>
+			{#if yamlOpened}<YamlPanel text={st.text} problems={st.problems} onchange={(x) => st.setText(x)} bind:ref={yaml} />{/if}
+		</div>
 	{/snippet}
 </ResizablePanels>
 
@@ -164,7 +186,7 @@
 	.trial-preview, .yaml-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 20px 24px; gap: 12px; }
 	.trial-empty { margin: auto; display: flex; flex-direction: column; gap: 16px; align-items: center; text-align: center; max-width: 32ch; color: var(--mu); }
 	.yaml-preview { overflow: auto; }
-	.yaml-preview pre { margin: 0; min-height: 100%; width: max-content; min-width: 100%; font: 12px/20px var(--f-mono); background: var(--sf); padding: 16px; border: 1px solid var(--bd); border-radius: var(--r-card); }
+	.parse { margin-bottom: 20px; align-items: center; }
 	.trial-note { font-size: 13px; line-height: 20px; color: var(--mu); }
 	.success { color: var(--ok); }
 	.validation { margin-top: 24px; font-size: 13px; line-height: 20px; color: var(--er); display: grid; gap: 8px; }

@@ -5,6 +5,22 @@ import AgentWorkbench from './AgentWorkbench.svelte';
 import { ManifestState } from '../agents/editor.svelte.ts';
 import { agentsApi, api } from '../api/client.ts';
 import { app } from '../state.svelte.ts';
+import { m } from '../messages/en.ts';
+
+// A fake CodeMirror view: records what the panel asks of it, and the onChange it was given.
+const cm = vi.hoisted(() => {
+	const state = {
+		onChange: undefined as ((text: string) => void) | undefined,
+		view: { setText: vi.fn(), setProblems: vi.fn(), gotoLine: vi.fn(), destroy: vi.fn() },
+		createYamlView: vi.fn()
+	};
+	state.createYamlView.mockImplementation((_parent: HTMLElement, _text: string, onChange: (text: string) => void) => {
+		state.onChange = onChange;
+		return state.view;
+	});
+	return state;
+});
+vi.mock('../agents/cm.ts', () => ({ createYamlView: cm.createYamlView }));
 
 // jsdom has no ResizeObserver; ResizablePanels only needs it to exist.
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -68,6 +84,9 @@ beforeEach(() => {
 	vi.spyOn(api, 'models').mockResolvedValue({ models: ['small', 'large'] });
 	vi.spyOn(agentsApi, 'check').mockResolvedValue({ problems: [] } as never);
 	onprimary.mockClear();
+	cm.createYamlView.mockClear();
+	for (const fn of Object.values(cm.view)) fn.mockClear();
+	cm.onChange = undefined;
 });
 
 afterEach(() => {
@@ -127,11 +146,69 @@ it('shows blockers, disables the primary button and validated() returns null', a
 	expect(check).not.toHaveBeenCalled();
 });
 
-it('shows the manifest text in the YAML tab', () => {
-	const st = mount();
+async function openYaml() {
 	click(tab('YAML'));
-	const panel = document.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) pre');
-	expect(panel?.textContent).toBe(st.text);
+	await vi.dynamicImportSettled();
+	flushSync();
+}
+
+it('mounts the YAML panel with the manifest text and keeps it in sync both ways', async () => {
+	const st = mount();
+	await openYaml();
+	expect(document.querySelector('#yaml-preview pre')).toBeNull();
+	expect(cm.createYamlView).toHaveBeenCalledTimes(1);
+	expect(cm.createYamlView.mock.calls[0][1]).toBe(st.text);
+	const typed = text.replace('prompt: Help.', 'prompt: Help more.');
+	cm.onChange!(typed);
+	flushSync();
+	expect(st.text).toBe(typed);
+	st.set(['identity', 'model'], 'large');
+	flushSync();
+	expect(cm.view.setText).toHaveBeenLastCalledWith(st.text);
+	expect(st.text).toContain('model: large');
+});
+
+it('loads the YAML panel only when the YAML tab is first opened and keeps it after switching back', async () => {
+	mount();
+	await vi.dynamicImportSettled();
+	flushSync();
+	expect(cm.createYamlView).not.toHaveBeenCalled();
+	await openYaml();
+	expect(cm.createYamlView).toHaveBeenCalledTimes(1);
+	click(tab('Try agent'));
+	await vi.dynamicImportSettled();
+	flushSync();
+	expect(cm.view.destroy).not.toHaveBeenCalled();
+	expect(document.querySelector('#yaml-preview')?.hasAttribute('hidden')).toBe(true);
+	await openYaml();
+	expect(cm.createYamlView).toHaveBeenCalledTimes(1);
+});
+
+it('a problem button goes to its line while the YAML tab is open, and fixes the section otherwise', async () => {
+	const st = mount();
+	st.problems = [{ path: 'identity.model', line: 3, message: 'bad' }];
+	flushSync();
+	expect(button('Fix')).toBeTruthy();
+	await openYaml();
+	click(button('Go to line'));
+	expect(cm.view.gotoLine).toHaveBeenCalledWith(3);
+	click(tab('Try agent'));
+	expect(button('Fix')).toBeTruthy();
+	expect([...document.querySelectorAll('button')].some((item) => item.textContent?.trim() === 'Go to line')).toBe(false);
+});
+
+it('shows the no-parse banner when the YAML does not parse, and Edit as YAML opens the YAML tab', async () => {
+	const st = mount();
+	st.setText('identity: [\n');
+	flushSync();
+	expect(st.parses).toBe(false);
+	expect(document.body.textContent).toContain(m.editor.noParse);
+	expect(tab('YAML').getAttribute('aria-selected')).toBe('false');
+	click(button(m.editor.editAsYaml));
+	expect(tab('YAML').getAttribute('aria-selected')).toBe('true');
+	await vi.dynamicImportSettled();
+	flushSync();
+	expect(cm.createYamlView).toHaveBeenCalledTimes(1);
 });
 
 it('validated() returns the snapshot for a valid manifest', async () => {
@@ -148,4 +225,17 @@ it('Fix on a file problem shows the agent settings when there is no File section
 	click(button('Fix'));
 	const tablist = document.querySelector('[role="tablist"][aria-label="Agent settings"]');
 	expect(tablist?.querySelector('[aria-selected="true"]')?.textContent?.trim()).toBe('Agent');
+});
+
+it('a problem in YAML that does not parse goes to its line, once CodeMirror has loaded', async () => {
+	const st = mount();
+	st.setText('identity: [\n');
+	st.problems = [{ path: '', line: 2, message: 'unexpected end' }];
+	flushSync();
+	click(button('Go to line'));
+	expect(tab('YAML').getAttribute('aria-selected')).toBe('true');
+	expect(document.querySelector('.panes')?.getAttribute('data-mobile')).toBe('try');
+	await vi.dynamicImportSettled();
+	flushSync();
+	expect(cm.view.gotoLine).toHaveBeenCalledWith(2);
 });

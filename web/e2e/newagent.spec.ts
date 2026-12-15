@@ -201,3 +201,26 @@ test('import a YAML: saved as it is and opened in the editor', async ({ page, ma
 	await expect(page.getByRole('heading', { name: 'imported', level: 1 })).toBeVisible();
 	expect(readFileSync(join(mani.home, 'imported.yaml'), 'utf8')).toBe(yaml);
 });
+
+test('the YAML tab edits the manifest and a broken YAML puts the fields on hold', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/agents/new');
+	await page.getByRole('button', { name: /Plain agent/ }).click();
+	await page.getByRole('tab', { name: 'YAML' }).click();
+	const code = page.getByRole('textbox', { name: 'Manifest YAML' });
+	await code.click();
+	await page.keyboard.press('Control+Home');
+	await page.keyboard.type('# on top\n');
+	await expect(page.locator('#f-name')).toBeEnabled();
+	await page.keyboard.type('identity: [\n');
+	await expect(page.getByText('The YAML does not parse, so')).toBeVisible();
+	await expect(page.locator('#f-name')).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Go to line' }).first()).toBeVisible();
+	await page.keyboard.press('Control+Home');
+	await page.keyboard.press('Shift+ArrowDown');
+	await page.keyboard.press('Shift+ArrowDown');
+	await page.keyboard.press('Delete');
+	await page.keyboard.type('# on top\n');
+	await expect(page.getByText('The YAML does not parse, so')).toBeHidden();
+	await expect(page.locator('#f-name')).toBeEnabled();
+});

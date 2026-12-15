@@ -2,14 +2,13 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { read, write } from '../storage.ts';
 
-	let { left, right }: { left: Snippet; right: Snippet } = $props();
+	let { left, right, mobile = $bindable('edit') }: { left: Snippet; right: Snippet; mobile?: 'edit' | 'try' } = $props();
 	let root: HTMLDivElement;
 	let splitter: HTMLDivElement;
 	let ratio = $state(52);
 	let minimum = $state(0);
 	let maximum = $state(100);
 	let dragging = $state(false);
-	let mobile = $state<'edit' | 'try'>('edit');
 	const KEY = 'mani:agent-workbench-split';
 
 	function resize(percent: number, persist = true) {
