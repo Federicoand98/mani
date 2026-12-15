@@ -1,5 +1,4 @@
 import type { Problem } from '../api/types.ts';
-import { blockOf } from './blocks.ts';
 import { Manifest } from './doc.ts';
 import { NAME_RE } from './files.ts';
 import { read, write } from '../storage.ts';
@@ -71,7 +70,7 @@ export function creationBlockers(text: string, folder: string, existing: string[
 
 /** The workbench section that owns a validation problem. */
 export function sectionFor(p: Problem): SetupSection {
-	switch (blockOf(p)) {
+	switch (p.path.split(/[.[]/)[0]) {
 		case 'identity':
 			return 'agent';
 		case 'capabilities':
