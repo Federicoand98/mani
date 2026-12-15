@@ -12,7 +12,7 @@
 	import { m } from '#lib/messages/en.ts';
 
 	let {
-		st, title, primary, onprimary, busy = false, path, folder, blockers = [],
+		st, title, primary, onprimary, busy = false, ready, path, folder, blockers = [],
 		section = $bindable('agent'), error = $bindable(''), trialBusy = $bindable(false), worked = $bindable(false),
 		file, actions, children
 	}: {
@@ -21,6 +21,8 @@
 		primary: string;
 		onprimary: () => void | Promise<void>;
 		busy?: boolean;
+		/** When given, it alone enables the primary button: editing a saved file may save one with problems. */
+		ready?: boolean;
 		path: string;
 		folder: string;
 		blockers?: string[];
@@ -114,7 +116,7 @@
 	<h1>{title}</h1>
 	<div class="row">
 		{@render actions?.()}
-		<button class="btn primary" disabled={invalid || st.checking || busy || trialBusy || starting} onclick={onprimary}>{busy ? 'Saving…' : primary}</button>
+		<button class="btn primary" disabled={busy || !(ready ?? !(invalid || st.checking || trialBusy || starting))} onclick={onprimary}>{busy ? 'Saving…' : primary}</button>
 	</div>
 </header>
 {@render children?.()}

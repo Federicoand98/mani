@@ -113,7 +113,7 @@
 					<span class="ws" title={m.app.workspace}><Icon name="folder" size={16} />{app.health.dir}</span>
 				{/if}
 			</header>
-			<main id="main" tabindex="-1" class="content" class:full={page.url.pathname.startsWith('/chat') || page.url.pathname === '/agents/new'}>
+			<main id="main" tabindex="-1" class="content" class:full={page.url.pathname.startsWith('/chat') || page.url.pathname.startsWith('/agents/')}>
 				{#if app.connection === 'offline'}
 					<div class="banner error" role="alert">
 						<Icon name="warn" />

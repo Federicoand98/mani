@@ -28,53 +28,52 @@ test('change a permission in the form: only that line changes on disk', async ({
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Agents' }).click();
 	await page.getByRole('link', { name: 'reviewer' }).click();
 	await expect(page.getByRole('heading', { name: 'reviewer', level: 1 })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 
-	await page.getByRole('button', { name: /Permissions/ }).click();
-	await page.getByRole('group', { name: 'Decision for bash' }).getByRole('button', { name: 'Deny' }).click();
+	await page.getByRole('tab', { name: 'Policy', exact: true }).click();
+	await page.getByRole('group', { name: 'Access for bash', exact: true }).getByRole('button', { name: 'Deny', exact: true }).click();
 	await expect(page.getByText('Unsaved changes')).toBeVisible();
-	await page.getByRole('button', { name: 'Save' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 	const disk = readFileSync(file, 'utf8');
 	expect(disk).toBe(AGENT.replace('    read: allow\n', '    read: allow\n    bash: deny\n'));
 });
 
-test('a problem is listed with its line and leads to its field', async ({ page, mani }) => {
+test('a problem is listed and Fix leads to its field', async ({ page, mani }) => {
 	seed(mani.home);
 	await page.goto(mani.link);
 	await page.goto(mani.url + '/agents/agents/reviewer.yaml');
-	await page.getByRole('button', { name: /Limits/ }).click();
-	await page.getByLabel(/Longest run/).fill('2 minutes');
-	await expect(page.getByText(/1 problem/)).toBeVisible();
-	await expect(page.getByText(/Line \d+\..*max_duration/)).toBeVisible();
+	await page.getByRole('button', { name: 'Advanced options' }).click();
+	await page.getByRole('tab', { name: 'Limits', exact: true }).click();
+	await page.getByLabel('Run timeout').fill('2 minutes');
+	await expect(page.getByText(/limits\.max_duration/)).toBeVisible();
+	// Saving a file with problems is allowed, as before.
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
 
-	await page.getByRole('button', { name: /Name and model/ }).click();
-	await page.getByRole('button', { name: 'Go to field' }).click();
-	await expect(page.getByLabel(/Longest run/)).toBeFocused();
+	await page.getByRole('button', { name: 'Agent settings' }).click();
+	await expect(page.getByRole('tab', { name: 'Agent', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await page.getByRole('button', { name: 'Fix', exact: true }).click();
+	await expect(page.getByRole('tab', { name: 'Limits', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByLabel('Run timeout')).toBeVisible();
 });
 
-test('Edit as YAML switches views, and both show the same file', async ({ page, mani }) => {
+test('the form and the YAML tab show the same file', async ({ page, mani }) => {
 	seed(mani.home);
 	await page.goto(mani.link);
 	await page.goto(mani.url + '/agents/agents/reviewer.yaml');
 	await page.locator('#f-name').fill('critic');
 
-	await page.getByRole('button', { name: 'Edit as YAML' }).click();
+	await page.getByRole('tab', { name: 'YAML', exact: true }).click();
 	const yaml = page.locator('.cm-content');
 	await expect(yaml).toContainText('name: critic      # kept short on purpose');
-	await expect(page.locator('#f-name')).toHaveCount(0);
 
 	await yaml.click();
 	await page.keyboard.press('ControlOrMeta+End');
 	await page.keyboard.type('limits:\n  max_tool_calls: 7\n');
-	await page.getByRole('button', { name: 'Edit as form' }).click();
-	await page.getByRole('button', { name: /Limits/ }).click();
-	await expect(page.getByLabel(/Tool calls per run/)).toHaveValue('7');
-
-	// The choice is remembered for the next agent opened.
-	await page.getByRole('button', { name: 'Edit as YAML' }).click();
-	await page.reload();
-	await expect(page.locator('.cm-content')).toBeVisible();
+	await page.getByRole('button', { name: 'Advanced options' }).click();
+	await page.getByRole('tab', { name: 'Limits', exact: true }).click();
+	await expect(page.getByLabel('Tool calls per run')).toHaveValue('7');
 });
 
 test('a change on disk: reloads when clean, warns and refuses a stale save when not', async ({ page, mani }) => {
@@ -89,11 +88,21 @@ test('a change on disk: reloads when clean, warns and refuses a stale save when 
 	await page.locator('#f-desc').fill('local edit');
 	writeFileSync(file, AGENT.replace('Review the diff.', 'Someone else.'));
 	await expect(page.getByText('This file changed on disk.')).toBeVisible({ timeout: 8000 });
-	await page.getByRole('button', { name: 'Save' }).click();
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
 	await expect(page.getByText(/Not saved: the file changed on disk/)).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Reload, drop my changes' })).toBeVisible();
 	await page.getByRole('button', { name: 'Overwrite with mine' }).click();
 	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 	expect(readFileSync(file, 'utf8')).toContain('description: local edit');
+});
+
+test('?block=run opens Advanced options on the Run tab, with no File tab', async ({ page, mani }) => {
+	seed(mani.home);
+	await page.goto(mani.link);
+	await page.goto(mani.url + '/agents/agents/reviewer.yaml?block=run');
+	await expect(page.getByRole('tablist', { name: 'Advanced options' })).toBeVisible();
+	await expect(page.getByRole('tab', { name: 'Run', exact: true })).toHaveAttribute('aria-selected', 'true');
+	await expect(page.getByRole('tab', { name: 'File', exact: true })).toHaveCount(0);
 });
 
 test('duplicate, rename and delete from the list', async ({ page, mani }) => {
