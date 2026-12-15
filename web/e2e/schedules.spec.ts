@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, signInWithOllama, test } from './fixtures.ts';
 
@@ -46,4 +46,50 @@ test('Schedules shows a trigger, pauses and resumes it, and Run now starts a run
 	await expect(last).toBeVisible({ timeout: 15000 });
 	await last.click();
 	await expect(page).toHaveURL(/\/runs\/[^/]+$/);
+});
+
+test('Schedules adds and deletes a trigger, the YAML keeps its comments, Pause greys every row', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	mkdirSync(join(mani.home, 'agents'), { recursive: true });
+	const file = join(mani.home, 'agents/ticker.yaml');
+	writeFileSync(file, TICKER.replace('run:\n', '# keep me\nrun:\n  # the schedule\n'));
+	await page.goto(mani.url + '/schedules');
+
+	const card = page.getByRole('rowgroup', { name: 'ticker' });
+	await expect(card.getByRole('row').filter({ hasText: 'every 1h' })).toBeVisible({ timeout: 15000 });
+
+	await page.getByRole('button', { name: 'New schedule' }).first().click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByRole('button', { name: 'Daily' }).click();
+	await dialog.getByLabel('At').fill('07:00');
+	await dialog.getByLabel('Task').fill('morning digest');
+	await dialog.getByRole('button', { name: 'Add schedule' }).click();
+	await expect(dialog).toHaveCount(0);
+
+	const daily = card.getByRole('row').filter({ hasText: 'daily 07:00' });
+	await expect(daily).toContainText('morning digest', { timeout: 15000 });
+	let yaml = readFileSync(file, 'utf8');
+	expect(yaml).toContain('# keep me');
+	expect(yaml).toContain('# the schedule');
+	expect(yaml).toContain('morning digest');
+
+	// Pause is per agent: both of its rows grey out.
+	await card.getByRole('button', { name: 'Pause' }).click();
+	await expect(card.getByRole('row').filter({ hasText: /every 1h|daily 07:00/ })).toHaveCount(2);
+	for (const row of await card.getByRole('row').filter({ hasText: /every 1h|daily 07:00/ }).all()) {
+		await expect(row).toHaveClass(/paused/);
+	}
+	await card.getByRole('button', { name: 'Resume' }).click();
+	await expect(daily).not.toHaveClass(/paused/);
+
+	await card.getByRole('button', { name: 'Delete every 1h' }).click();
+	await expect(card).toContainText('Delete every 1h? It is removed from ticker.yaml.');
+	await card.getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(card.getByRole('row').filter({ hasText: 'every 1h' })).toHaveCount(0);
+	await expect(daily).toBeVisible();
+	yaml = readFileSync(file, 'utf8');
+	expect(yaml).not.toContain('say hi');
+	expect(yaml).toContain('# keep me');
+	expect(yaml).toContain('# the schedule');
+	expect(yaml).toContain('morning digest');
 });
