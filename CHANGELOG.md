@@ -15,6 +15,42 @@ library.
 
 ### Added
 
+- **Double-click `mani.exe` on Windows.** Launched from Explorer, with no arguments, mani opens
+  `mani web` on the folder it sits in instead of the TUI; an error keeps the window open until
+  Enter. From a terminal, `mani` is still the TUI.
+- **`run.approval_timeout`.** How long a triggered run waits for a decision on an `ask` before the
+  call is denied as expired (default `1h`).
+
+- **Unattended approvals (library).** `app.Approvals` parks an `ask` of a triggered run in
+  `.mani/approvals/` until it is decided (`Decide`, once) or expires; a request left by a stopped
+  process expires with origin `restart` and its task goes to `failed/`, so tools never run twice.
+  `BuildDaemon` takes it with `WithApprovals`; without it the daemon still denies as unattended.
+  `EvPermission` records where the Decision came from (`web`, `timeout`, `restart`, `unattended`).
+
+- **One trigger daemon per agent.** `mani run` takes a lock in `.mani/locks/` next to the manifest
+  before starting the daemon: a second process on the same agent exits with the first one's PID.
+  A durable queue (`run.scheduler.path`) is locked too, so two agents cannot share it. A daemon
+  that loses its lock stops, and `mani run` exits `1`.
+
+- **Triggers run in `mani web`.** The console starts the trigger daemon of every agent of its
+  folder with `run.triggers`, under the same per-agent lock as `mani run`; an `ask` of a triggered
+  run waits in `.mani/approvals/` for a Decision instead of being denied. Saving the manifest, or
+  the provider settings, replaces the daemon after the task in flight finishes. Triggered runs
+  are in the journal, not among the conversations. A relative `run.scheduler.path` counts from
+  the console folder.
+
+- **Schedules and Approvals in the console.** Schedules lists each agent's triggers with their
+  next and last start, the queue and the last run, with Pause/Resume (saved in
+  `.mani/schedules.json`, the manifest is untouched) and Run now. Approvals shows the waiting
+  `ask` requests of triggered runs with a countdown, Allow and Deny for that call only, and a link
+  to edit the policy; a waiting count sits on the sidebar and in the tab title. Home opens with
+  "Waiting for you" and "Next starts". A run's detail says when a call was decided in Approvals.
+
+- **Daemon introspection.** `Daemon.Triggers` reports each trigger's next and last start and the
+  webhook's listen error; `RunNow` enqueues a task with source `manual`; `Drain` stops firing and
+  claiming and lets the task in flight finish; `QueueStats` counts pending, running and failed
+  tasks (new `Stats` on the Task Queue port).
+
 - **Agent creation workbench.** A resizable configuration/trial split replaces the seven-step
   wizard. Instructions have Markdown source and preview; tool access uses Allow/Ask/Deny
   segments, with less-used fields under Advanced options. Provider and model both use dropdowns;
@@ -181,6 +217,10 @@ library.
 
 ### Changed
 
+- **Subagents follow the parent's governance.** A delegated agent runs under the same
+  `policy.tools`, `policy.rules`, `redact`, `network` and budget as its parent; before, it asked for
+  every risky tool and ignored rules and masking.
+
 - **A permission answer says why.** `app.Decision` gains `AllowRemembered`, `DenyExpired` and
   `DenyUnattended`, so the journal can tell "nobody answered" from "no". `mani serve` and
   `mani web` answer an expired request with `DenyExpired`, the daemon, `mani run`, the REST API and
@@ -216,6 +256,13 @@ library.
   `manifest.Sources`; build one with `manifest.One("step")`.
 
 ### Fixed
+
+- `journal.Multi.Get` read only the first journal: a run of an earlier process, on disk only, was
+  not found, so an approval expired at restart left its run `running`. It now tries each journal
+  in order.
+
+- A permission request for `bash`, `fetch` or a read had no preview: it now shows the input's
+  `command`, `path` or `url`, in the terminal chat and in Approvals.
 
 - Runs started from the terminal chat recorded no source; they record `tui`.
 
