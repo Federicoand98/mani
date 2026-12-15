@@ -102,7 +102,7 @@ test('duplicate, rename and delete from the list', async ({ page, mani }) => {
 	await page.goto(mani.url + '/agents');
 
 	// A row by the file it shows: names alone overlap (reviewer, reviewer-strict).
-	const row = (name: string) => page.getByRole('row').filter({ has: page.getByText(`agents/${name}.yaml`, { exact: true }) });
+	const row = (name: string) => page.getByRole('row').filter({ has: page.locator(`a[title="agents/${name}.yaml"]`) });
 	await row('reviewer').getByRole('button', { name: 'Duplicate reviewer' }).click();
 	await page.getByLabel('New name').fill('reviewer-strict');
 	await row('reviewer').getByRole('button', { name: 'Duplicate', exact: true }).click();

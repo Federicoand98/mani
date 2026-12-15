@@ -88,22 +88,19 @@
 	</div>
 	<div class="card flush table-wrap">
 		<table class="table">
-			<thead><tr><th>{t.colAgent}</th><th>{t.colModel}</th><th>{t.colTools}</th><th>{t.colStart}</th><th>{t.colStatus}</th><th><span class="sr-only">Actions</span></th></tr></thead>
+			<thead><tr><th>{t.colAgent}</th><th>{t.colModel}</th><th><span class="sr-only">{t.colStatus}</span></th><th><span class="sr-only">Actions</span></th></tr></thead>
 			<tbody>
 				{#each shown as a (a.path)}
 					<tr>
-						<td>
-							<a class="name" href="/agents/{a.path}">{a.name}</a>
-							{#if a.description}<div class="cap">{a.description}</div>{/if}
-							<div class="cap mono">{a.path}</div>
+						<td class="who">
+							<a class="name" href="/agents/{a.path}" title={a.path}>{a.name}</a>
+							{#if a.triggers.length}<span class="mu" role="img" aria-label={t.scheduled(a.triggers)} title={t.scheduled(a.triggers)}><Icon name="clock" size={14} /></span>{/if}
+							{#if a.description}<div class="cap desc">{a.description}</div>{/if}
 						</td>
-						<td><span class="sm">{a.provider || '—'}</span><div class="cap mono">{a.model}</div></td>
-						<td class="sm">{a.tools}</td>
-						<td class="sm">{a.triggers.length ? a.triggers.join(', ') : t.onDemand}</td>
+						<td class="cap mono">{a.model}</td>
 						<td>
-							{#if a.status === 'ok'}<span class="badge ok">{t.ok}</span>
-							{:else if a.status === 'invalid'}<span class="badge error">{t.invalid}</span>
-							{:else}<span class="badge warn">{t.problems(a.problems)}</span>{/if}
+							{#if a.status === 'invalid'}<span class="badge error">{t.invalid}</span>
+							{:else if a.status !== 'ok'}<span class="badge warn">{t.problems(a.problems)}</span>{/if}
 						</td>
 						<td class="actions">
 							{#if action?.path === a.path}
@@ -151,6 +148,20 @@
 	.name {
 		font-weight: 700;
 		text-decoration: none;
+		overflow-wrap: anywhere;
+	}
+	.who {
+		max-width: 0;
+		width: 60%;
+	}
+	.who > span {
+		margin-left: 6px;
+		vertical-align: -2px;
+	}
+	.desc {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.actions .row {
 		justify-content: flex-end;
