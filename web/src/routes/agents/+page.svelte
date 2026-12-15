@@ -9,7 +9,7 @@
 	const t = m.agents;
 	let agents = $state<AgentSummary[] | null>(null);
 	let filter = $state('');
-	let action = $state<{ kind: 'duplicate' | 'rename' | 'delete'; path: string } | null>(null);
+	let action = $state<{ kind: 'duplicate' | 'delete'; path: string } | null>(null);
 	let name = $state('');
 	let error = $state('');
 
@@ -26,9 +26,9 @@
 		(agents ?? []).filter((a) => !filter || `${a.name} ${a.path} ${a.description}`.toLowerCase().includes(filter.toLowerCase()))
 	);
 
-	function begin(kind: 'duplicate' | 'rename' | 'delete', a: AgentSummary) {
+	function begin(kind: 'duplicate' | 'delete', a: AgentSummary) {
 		action = { kind, path: a.path };
-		name = kind === 'duplicate' ? `${a.name}-copy` : a.name;
+		name = `${a.name}-copy`;
 		error = '';
 	}
 
@@ -49,8 +49,8 @@
 					error = t.exists(to);
 					return;
 				}
-				await copyAgent(path, name, kind === 'rename');
-				toast(kind === 'rename' ? t.renamed(to) : t.duplicated(to));
+				await copyAgent(path, name, false);
+				toast(t.duplicated(to));
 			}
 			action = null;
 			load();
@@ -120,7 +120,7 @@
 							{:else}
 								<div class="row icons">
 									<button class="icon-btn" title={t.duplicate} aria-label="{t.duplicate} {a.name}" onclick={() => begin('duplicate', a)}><Icon name="copy" size={16} /></button>
-									<button class="icon-btn" title={t.rename} aria-label="{t.rename} {a.name}" onclick={() => begin('rename', a)}><Icon name="pencil" size={16} /></button>
+									<a class="icon-btn" href="/agents/{a.path}" title={t.edit} aria-label="{t.edit} {a.name}"><Icon name="pencil" size={16} /></a>
 									<button class="icon-btn danger" title={t.delete} aria-label="{t.delete} {a.name}" onclick={() => begin('delete', a)}><Icon name="trash" size={16} /></button>
 								</div>
 							{/if}

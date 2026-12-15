@@ -372,3 +372,11 @@ func TestNativeFolderWorkspace_AgentsAndDraftsRespectAbsoluteWorkspace(t *testin
 		})
 	}
 }
+
+// A dialog without an owner opens behind the browser on Windows and the
+// request hangs until the timeout: it must be shown over a topmost owner.
+func TestWindowsFolderDialogHasTopmostOwner(t *testing.T) {
+	if !strings.Contains(nativeFolderPowerShell, "TopMost = $true") || !strings.Contains(nativeFolderPowerShell, "ShowDialog($owner)") {
+		t.Fatal("the Windows folder dialog is shown without a topmost owner window")
+	}
+}

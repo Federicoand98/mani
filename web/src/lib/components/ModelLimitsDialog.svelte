@@ -79,8 +79,14 @@
 			<form class="stack" onsubmit={(e) => (e.preventDefault(), save())}>
 				<div class="field">
 					<label for="limits-model">{t.model}</label>
-					<input id="limits-model" class="input" list="limits-models" value={chosen} onchange={(e) => choose(e.currentTarget.value)} disabled={busy} />
-					<datalist id="limits-models">{#each models as name}<option value={name}></option>{/each}</datalist>
+					{#if models.length}
+						<select id="limits-model" class="input" value={chosen} onchange={(e) => choose(e.currentTarget.value)} disabled={busy}>
+							{#if chosen && !models.includes(chosen)}<option value={chosen}>{chosen}</option>{/if}
+							{#each models as name (name)}<option value={name}>{name}</option>{/each}
+						</select>
+					{:else}
+						<input id="limits-model" class="input" value={chosen} onchange={(e) => choose(e.currentTarget.value)} disabled={busy} />
+					{/if}
 				</div>
 				<button type="button" class="btn secondary" disabled={busy || !chosen.trim()} onclick={detect}>{busy ? t.detecting : t.detect}</button>
 				{#if info}<p class="help" role="status">{info}</p>{/if}

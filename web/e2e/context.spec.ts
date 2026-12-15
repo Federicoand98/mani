@@ -6,7 +6,7 @@ test('model limits are detected, manually saved per model, and survive reload', 
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/providers');
 	await page.getByRole('button', { name: 'Model limits' }).click();
-	await page.getByLabel('Model', { exact: true }).fill('llama3.2:3b');
+	await page.getByLabel('Model', { exact: true }).selectOption('llama3.2:3b');
 	await page.getByRole('button', { name: 'Detect from endpoint' }).click();
 	await expect(page.getByText('Endpoint limits detected.', { exact: false })).toBeVisible();
 	await page.getByLabel('Context window', { exact: true }).fill('16384');
@@ -16,8 +16,7 @@ test('model limits are detected, manually saved per model, and survive reload', 
 	await expect(page.getByRole('dialog')).toBeHidden();
 	await page.reload();
 	await page.getByRole('button', { name: 'Model limits' }).click();
-	await page.getByLabel('Model', { exact: true }).fill('llama3.2:3b');
-	await page.getByLabel('Model', { exact: true }).press('Tab');
+	await page.getByLabel('Model', { exact: true }).selectOption('llama3.2:3b');
 	await expect(page.getByLabel('Context window', { exact: true })).toHaveValue('16384');
 	await expect(page.getByLabel('Maximum input tokens', { exact: true })).toHaveValue('10000');
 });

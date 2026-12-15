@@ -26,7 +26,7 @@ test('change a permission in the form: only that line changes on disk', async ({
 	const file = seed(mani.home);
 	await page.goto(mani.link);
 	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Agents' }).click();
-	await page.getByRole('link', { name: 'reviewer' }).click();
+	await page.getByRole('link', { name: 'reviewer', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'reviewer', level: 1 })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
 
@@ -105,7 +105,7 @@ test('?block=run opens Advanced options on the Run tab, with no File tab', async
 	await expect(page.getByRole('tab', { name: 'File', exact: true })).toHaveCount(0);
 });
 
-test('duplicate, rename and delete from the list', async ({ page, mani }) => {
+test('duplicate, edit and delete from the list', async ({ page, mani }) => {
 	seed(mani.home);
 	await page.goto(mani.link);
 	await page.goto(mani.url + '/agents');
@@ -119,14 +119,12 @@ test('duplicate, rename and delete from the list', async ({ page, mani }) => {
 	const copy = readFileSync(join(mani.home, 'agents/reviewer-strict.yaml'), 'utf8');
 	expect(copy).toBe(AGENT.replace('name: reviewer      #', 'name: reviewer-strict      #'));
 
-	await row('reviewer-strict').getByRole('button', { name: 'Rename reviewer-strict' }).click();
-	await page.getByLabel('New name').fill('strict');
-	await row('reviewer-strict').getByRole('button', { name: 'Rename', exact: true }).click();
-	await expect(page.getByText('Renamed to agents/strict.yaml')).toBeVisible();
-	expect(existsSync(join(mani.home, 'agents/reviewer-strict.yaml'))).toBe(false);
+	await row('reviewer-strict').getByRole('link', { name: 'Edit reviewer-strict' }).click();
+	await expect(page).toHaveURL(/\/agents\/agents\/reviewer-strict\.yaml$/);
+	await page.goBack();
 
-	await row('strict').getByRole('button', { name: 'Delete strict' }).click();
-	await row('strict').getByRole('button', { name: 'Delete', exact: true }).last().click();
-	await expect(page.getByText('agents/strict.yaml deleted')).toBeVisible();
-	expect(existsSync(join(mani.home, 'agents/strict.yaml'))).toBe(false);
+	await row('reviewer-strict').getByRole('button', { name: 'Delete reviewer-strict' }).click();
+	await row('reviewer-strict').getByRole('button', { name: 'Delete', exact: true }).last().click();
+	await expect(page.getByText('agents/reviewer-strict.yaml deleted')).toBeVisible();
+	expect(existsSync(join(mani.home, 'agents/reviewer-strict.yaml'))).toBe(false);
 });

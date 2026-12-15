@@ -248,7 +248,7 @@ export const en = {
 		emptyTitle: 'No agents in this folder',
 		emptyBody: 'An agent is a .yaml file with an identity block. Start from a template, from scratch, or import one you have.',
 		duplicate: 'Duplicate',
-		rename: 'Rename',
+		edit: 'Edit',
 		delete: 'Delete',
 		cancel: 'Cancel',
 		confirmDelete: (file: string) => `Delete ${file}? Conversations with it keep their messages.`,
@@ -257,8 +257,7 @@ export const en = {
 		badName: 'Use letters, digits, - and _ only (at most 64).',
 		exists: (file: string) => `${file} already exists.`,
 		deleted: (file: string) => `${file} deleted`,
-		duplicated: (file: string) => `Created ${file}`,
-		renamed: (file: string) => `Renamed to ${file}`
+		duplicated: (file: string) => `Created ${file}`
 	},
 	editor: {
 		save: 'Save',

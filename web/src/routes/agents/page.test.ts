@@ -121,3 +121,10 @@ it('still filters by a fragment that is only in the path (M6.5-6)', async () => 
 	expect(row('digest')).toBeUndefined();
 	expect(row('broken')).toBeUndefined();
 });
+
+it('the pencil opens the agent in the editor instead of renaming it', async () => {
+	await render();
+	const pencil = row('digest')!.querySelector<HTMLAnchorElement>('a[aria-label="Edit digest"]');
+	expect(pencil?.getAttribute('href')).toBe('/agents/agents/digest.yaml');
+	expect(row('digest')!.querySelector('[aria-label^="Rename"]')).toBeNull();
+});

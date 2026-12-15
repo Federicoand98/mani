@@ -197,17 +197,20 @@ try {
 	Add-Type -AssemblyName System.Windows.Forms
 	[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 	$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+	# Without a topmost owner the dialog opens behind the browser.
+	$owner = New-Object System.Windows.Forms.Form
+	$owner.TopMost = $true
 	try {
 		$dialog.Description = 'Choose agent workspace'
 		$dialog.SelectedPath = $env:MANI_FOLDER_START
 		$dialog.ShowNewFolderButton = $false
-		$result = $dialog.ShowDialog()
+		$result = $dialog.ShowDialog($owner)
 		if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
 			[Console]::WriteLine($dialog.SelectedPath)
 		} elseif ($result -ne [System.Windows.Forms.DialogResult]::Cancel) {
 			throw "Unexpected folder dialog result: $result"
 		}
-	} finally { $dialog.Dispose() }
+	} finally { $dialog.Dispose(); $owner.Dispose() }
 } catch {
 	[Console]::Error.WriteLine($_.Exception.Message)
 	exit 2
