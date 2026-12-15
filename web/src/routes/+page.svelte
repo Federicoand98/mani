@@ -56,7 +56,6 @@
 
 <div>
 	<h1>{t.title}</h1>
-	{#if app.health}<p class="sm mu">{t.subtitle(app.health.dir)}</p>{/if}
 </div>
 
 {#if approvals.length || stuck.length}

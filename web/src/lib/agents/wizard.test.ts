@@ -34,7 +34,7 @@ describe('the guided creation', () => {
 		expect(creationBlockers(docs, 'agents', [], ['openai']).join()).toContain('connected');
 		const bad = docs.replace('name: docs-assistant', 'name: "has spaces"');
 		expect(creationBlockers(bad, '.', [], ['ollama']).join()).toContain('Name:');
-		expect(creationBlockers('identity: [oops', '.', [], []).join()).toContain('does not parse');
+		expect(creationBlockers('identity: [oops', '.', [], [])).toEqual(['The YAML does not parse.']);
 		expect(creationBlockers(docs, '.', [], ['ollama'], '../escape.yaml').join()).toContain('File name:');
 	});
 

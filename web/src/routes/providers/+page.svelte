@@ -68,7 +68,6 @@
 <div class="head">
 	<div>
 		<h1>{t.title}</h1>
-		<p class="sm mu">{t.subtitle}</p>
 	</div>
 	{#if enabled.length}
 		<button class="btn primary" onclick={() => (addOpen = true)}><Icon name="plus" size={16} />{t.add}</button>

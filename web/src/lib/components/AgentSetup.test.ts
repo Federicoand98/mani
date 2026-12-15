@@ -419,3 +419,14 @@ it('reports provider discovery failures instead of silently showing an empty lis
 	});
 	expect(onerrors.mock.lastCall?.[0]).toContain('Providers: Provider service offline');
 });
+
+it('says that scheduled calls set to Ask wait in Approvals, and an include does not point to a File section (M6.5-9)', () => {
+	setup('run', template.replace('# Keep this final note.', 'run:\n  triggers:\n    - { type: every, every: 1h, prompt: Go. }'));
+	expect(document.body.textContent).toContain('wait in Approvals');
+	expect(document.body.textContent).not.toContain('deny calls');
+	component?.$destroy();
+	document.body.innerHTML = '';
+	setup('agent');
+	expect(document.body.textContent).toContain('Included from instructions.md.');
+	expect(document.body.textContent).not.toContain('edit in File');
+});

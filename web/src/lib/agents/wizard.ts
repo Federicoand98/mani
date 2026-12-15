@@ -56,7 +56,7 @@ export function targetPath(folder: string, name: string, filename?: string): str
  */
 export function creationBlockers(text: string, folder: string, existing: string[], providers: string[], filename?: string): string[] {
 	const m = new Manifest(text);
-	if (!m.ok) return ['The YAML does not parse: fix it before going on.'];
+	if (!m.ok) return ['The YAML does not parse.'];
 	const out: string[] = [];
 		const name = m.str(['identity', 'name']);
 		if (!NAME_RE.test(name)) out.push('Name: use 1-64 letters, digits, hyphens or underscores.');

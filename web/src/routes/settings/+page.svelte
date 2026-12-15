@@ -39,7 +39,6 @@
 
 <div>
 	<h1>{t.title}</h1>
-	<p class="sm mu">{t.subtitle}</p>
 </div>
 
 <section class="card stack" style="max-width:640px">
@@ -59,7 +58,6 @@
 	<div class="field" style="max-width:260px">
 		<label for="lang">{t.language}</label>
 		<select id="lang" class="input" disabled><option>English</option></select>
-		<p class="help">{t.languageHelp}</p>
 	</div>
 </section>
 

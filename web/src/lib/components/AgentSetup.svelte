@@ -277,7 +277,7 @@
 				aria-invalid={!!error} aria-describedby={error ? `${fid}-error` : undefined}
 				oninput={(e) => input(path, e.currentTarget.value, kind, kind === 'number' && !e.currentTarget.validity.valid)} />
 		{/if}
-		{#if files.length}<span class="help">Included: {files.join(', ')} (edit in File).</span>{/if}
+		{#if files.length}<span class="help">Included from {files.join(', ')}.</span>{/if}
 		{#if error}<span id={`${fid}-error`} class="field-error" role="alert">{error}</span>{/if}
 	</div>
 {/snippet}
@@ -331,7 +331,7 @@
 		<div class="field" data-path="identity.prompt">
 			<label for="f-prompt">Instructions</label>
 			{#if ed.includeOf(['identity', 'prompt'])}
-				<span class="help">Included: {ed.includeOf(['identity', 'prompt'])} (edit in File).</span>
+				<span class="help">Included from {ed.includeOf(['identity', 'prompt'])}.</span>
 			{:else}
 				<MarkdownEditor id="f-prompt" value={ed.str(['identity', 'prompt'])} onchange={(value) => set(['identity', 'prompt'], value)} />
 			{/if}
@@ -515,7 +515,7 @@
 				{@render toggle([...p, 'catch_up'], 'Catch up a missed run')}
 			</div>
 		{:else}<span class="empty">On demand only.</span>{/each}
-		{#if ed.list(['run', 'triggers']).length && (fallback === 'ask' || Object.values(verdicts).includes('ask'))}<span class="notice">Scheduled runs deny calls that require approval.</span>{/if}
+		{#if ed.list(['run', 'triggers']).length && (fallback === 'ask' || Object.values(verdicts).includes('ask'))}<span class="notice">When mani web starts the agent from a trigger, calls set to Ask wait in Approvals; elsewhere they are denied.</span>{/if}
 		<h2>Task queue</h2>
 		<div class="fields">
 			{@render field(['run', 'scheduler', 'path'], 'Queue folder', 'text', 'In-memory')}

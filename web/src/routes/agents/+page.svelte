@@ -65,7 +65,6 @@
 <div class="head">
 	<div>
 		<h1>{t.title}</h1>
-		<p class="sm mu">{t.subtitle}</p>
 	</div>
 	<a class="btn primary" href="/agents/new"><Icon name="plus" size={16} />New agent</a>
 </div>

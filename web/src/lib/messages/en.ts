@@ -38,7 +38,6 @@ export const en = {
 	},
 	home: {
 		title: 'Home',
-		subtitle: (dir: string) => `Working on ${dir}`,
 		getStarted: 'Get started',
 		connect: 'Connect a model',
 		connectDone: (n: number) => `${n} provider${n === 1 ? '' : 's'} connected`,
@@ -68,7 +67,6 @@ export const en = {
 	},
 	providers: {
 		title: 'Providers',
-		subtitle: 'The services that make your agents think. Keys are stored in auth.json on this machine, never in agent files.',
 		add: 'Add provider',
 		emptyTitle: 'No provider connected',
 		emptyBody:
@@ -156,7 +154,7 @@ export const en = {
 		goProviders: 'Go to Providers',
 		helloTitle: (model: string) => `Talk with ${model}`,
 		helloBody:
-			'Just the model: it cannot read your files or run commands. Agents with tools and permissions come later in the console.',
+			'Just the model: it cannot read your files or run commands.',
 		suggestions: ['Explain what a webhook is, in two paragraphs', 'Write a polite reminder for an unpaid invoice', 'Summarize the pros and cons of SQLite'],
 		placeholder: 'Write a message…',
 		send: 'Send',
@@ -240,7 +238,6 @@ export const en = {
 	},
 	agents: {
 		title: 'Agents',
-		subtitle: 'An agent does one job: it takes a task, uses its tools and answers. Each agent is a .yaml file in this folder.',
 		filter: 'Filter by name, file or description',
 		colAgent: 'Agent',
 		colModel: 'Model',
@@ -283,7 +280,6 @@ export const en = {
 	},
 	runs: {
 		title: 'Runs',
-		subtitle: "Every run of the agents in this folder: from the chat, the terminal, triggers, flows and mani serve. Read from each agent's journal.",
 		live: 'Live',
 		checked: (s: number) => (s < 2 ? 'Live - checked just now' : `Live - checked ${s} s ago`),
 		paused: 'Paused while the tab is hidden',
@@ -426,7 +422,6 @@ export const en = {
 	},
 	approvals: {
 		title: 'Approvals',
-		subtitle: 'Tools that an agent running on its own asked to use. Each answer counts for that call only.',
 		loading: 'Loading approvals',
 		asks: 'asks to use',
 		run: 'Open the run',
@@ -444,7 +439,6 @@ export const en = {
 	},
 	settings: {
 		title: 'Settings',
-		subtitle: 'Appearance preferences stay in this browser; runtime defaults are saved on this machine.',
 		appearance: 'Appearance',
 		theme: 'Theme',
 		themes: { system: 'System', light: 'Light', dark: 'Dark' },
@@ -453,8 +447,7 @@ export const en = {
 		keep: 'Legacy conversation memory',
 		keepHelp: (min: number, max: number) =>
 			`Recent-message fallback for agents without managed context, from ${min} to ${max}. Model-only chat summarizes automatically by its token budget. History stays on screen.`,
-		language: 'Language',
-		languageHelp: 'More languages will come later.'
+		language: 'Language'
 	},
 	errors: {
 		unreachable: "mani isn't answering. Is mani web still running?",

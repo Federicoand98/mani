@@ -75,7 +75,6 @@
 
 <div>
 	<h1>{t.title}</h1>
-	<p class="sm mu">{t.subtitle}</p>
 </div>
 
 {#if error}

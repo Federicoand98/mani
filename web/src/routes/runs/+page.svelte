@@ -176,7 +176,6 @@
 <div class="head">
 	<div>
 		<h1>{t.title}</h1>
-		<p class="sm mu">{t.subtitle}</p>
 	</div>
 	{#if runs}
 		<span class="badge local" aria-live="off"><span class="dot"></span>{visible ? t.checked(Math.round((now - checkedAt) / 1000)) : t.paused}</span>
