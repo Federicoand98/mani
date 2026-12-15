@@ -10,6 +10,7 @@
 
 	const t = m.providers;
 	let addOpen = $state(false);
+	let editing = $state<Provider | null>(null);
 
 	type Models = { state: 'loading' | 'ok' | 'error'; list: string[]; error?: string };
 	let models = $state<Record<string, Models>>({});
@@ -58,8 +59,17 @@
 	}
 
 	async function added(p: Provider) {
+		const edited = editing !== null;
+		editing = null;
+		delete models[p.name];
+		delete tests[p.name];
 		await loadProviders();
-		toast(t.added(p.label));
+		toast(edited ? t.saved(p.label) : t.added(p.label));
+	}
+
+	function openAdd() {
+		editing = null;
+		addOpen = true;
 	}
 </script>
 
@@ -70,7 +80,7 @@
 		<h1>{t.title}</h1>
 	</div>
 	{#if enabled.length}
-		<button class="btn primary" onclick={() => (addOpen = true)}><Icon name="plus" size={16} />{t.add}</button>
+		<button class="btn primary" onclick={openAdd}><Icon name="plus" size={16} />{t.add}</button>
 	{/if}
 </div>
 
@@ -87,7 +97,7 @@
 			<div class="icon"><Icon name="cube" size={24} /></div>
 			<h3>{t.emptyTitle}</h3>
 			<p>{t.emptyBody}</p>
-			<button class="btn primary" onclick={() => (addOpen = true)}><Icon name="plus" size={16} />{t.add}</button>
+			<button class="btn primary" onclick={openAdd}><Icon name="plus" size={16} />{t.add}</button>
 		</div>
 	</div>
 {:else}
@@ -132,6 +142,7 @@
 									<button class="btn danger small" onclick={() => remove(p)}>{t.confirmRemove}</button>
 								{:else}
 									<button class="btn ghost small" disabled={tr === 'running'} onclick={() => test(p)}>{tr === 'running' ? t.testing : t.test}</button>
+									<button class="btn ghost small" onclick={() => { editing = p; addOpen = true; }}>{t.edit}</button>
 									<button class="btn ghost small" onclick={() => { limitsProvider = p; limitsOpen = true; }}>{m.context.limitsTitle}</button>
 									<button class="btn ghost small" onclick={() => (confirming = p.name)}>{t.remove}</button>
 								{/if}
@@ -147,7 +158,7 @@
 	</div>
 {/if}
 
-<AddProviderDialog bind:open={addOpen} providers={app.providers} onadded={added} />
+<AddProviderDialog bind:open={addOpen} providers={app.providers} edit={editing} onadded={added} />
 <ModelLimitsDialog bind:open={limitsOpen} provider={limitsProvider} models={limitsProvider ? models[limitsProvider.name]?.list ?? [] : []} onsaved={async () => { await loadProviders(); toast(m.context.saved); }} />
 
 <style>

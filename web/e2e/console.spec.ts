@@ -128,3 +128,28 @@ test('a custom endpoint that lists no models takes a declared list', async ({ pa
 	await expect(page.getByText('gateway added')).toBeVisible();
 	await expect(page.getByRole('row', { name: /gateway/ }).getByText('2 models')).toBeVisible();
 });
+
+test('a saved provider can be edited: label and models', async ({ page, mani }) => {
+	await page.goto(mani.link);
+	await page.goto(mani.url + '/providers');
+	await page.getByRole('button', { name: 'Add provider' }).click();
+	await page.getByRole('button', { name: /Custom endpoint/ }).click();
+	await page.getByLabel('Name', { exact: true }).fill('homebox');
+	await page.getByLabel('Shown as').fill('Home box');
+	await page.getByLabel('API type').selectOption('ollama');
+	await page.getByLabel('Address of the API').fill(mani.ollama);
+	await page.getByRole('button', { name: 'Test and add' }).click();
+	await expect(page.getByText('Home box added')).toBeVisible();
+
+	await page.getByRole('row', { name: /Home box/ }).getByRole('button', { name: 'Edit' }).click();
+	await expect(page.getByLabel('Name', { exact: true })).toHaveValue('homebox');
+	await expect(page.getByLabel('Address of the API')).toHaveValue(mani.ollama);
+	await page.getByLabel('Shown as').fill('Home server');
+	await page.locator('#cp-models').fill('extra-model');
+	await page.getByRole('button', { name: 'Test and save' }).click();
+	await expect(page.getByText('Home server saved')).toBeVisible();
+	await expect(page.getByRole('row', { name: /Home server/ })).toBeVisible();
+
+	const cfg = JSON.parse(readFileSync(join(mani.home, 'config/mani/config.json'), 'utf8'));
+	expect(cfg.providers.homebox).toMatchObject({ label: 'Home server', models: ['extra-model'], enabled: true });
+});

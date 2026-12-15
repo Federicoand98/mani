@@ -10,8 +10,9 @@
 	let {
 		open = $bindable(false),
 		providers,
+		edit = null,
 		onadded
-	}: { open: boolean; providers: Provider[]; onadded: (p: Provider) => void } = $props();
+	}: { open: boolean; providers: Provider[]; edit?: Provider | null; onadded: (p: Provider) => void } = $props();
 
 	const t = m.addProvider;
 
@@ -51,6 +52,21 @@
 		url = p.baseUrl;
 		if (p.auth === 'device') startDevice();
 	}
+
+	// Editing a saved provider opens its form filled in; an empty key keeps the saved one.
+	$effect(() => {
+		if (open && edit && chosen === null) {
+			const p = edit;
+			if (p.custom) {
+				chosen = { ...p, auth: 'custom' };
+				url = p.baseUrl;
+				cName = p.name;
+				cLabel = p.label === p.name ? '' : p.label;
+				cType = p.type ?? 'openai';
+				cModels = (p.models ?? []).join('\n');
+			} else pick(p);
+		}
+	});
 
 	function fail(e: unknown) {
 		error = e instanceof ApiError && e.status === 0 ? m.errors.unreachable : (e as Error).message;
@@ -93,12 +109,12 @@
 
 	async function testAndAdd() {
 		if (!chosen) return;
-		fieldError = validateKey(key) ? m.errors.required('API key') : '';
+		fieldError = !edit && validateKey(key) ? m.errors.required('API key') : '';
 		if (!fieldError && validateBaseUrl(url)) fieldError = m.errors.badUrl;
 		if (fieldError) return;
 		busy = true;
 		error = '';
-		const input = { key: key.trim(), baseUrl: url.trim() };
+		const input = { key: key.trim() || undefined, baseUrl: url.trim() };
 		try {
 			const r = await api.testProvider(chosen.name, input);
 			if (!r.ok) {
@@ -119,12 +135,12 @@
 		warning = '';
 		const name = cName.trim();
 		if (!NAME_RE.test(name)) fieldError = t.customNameError;
-		else if (providers.some((p) => p.name === name)) fieldError = t.customNameTaken(name);
+		else if (!edit && providers.some((p) => p.name === name)) fieldError = t.customNameTaken(name);
 		else if (validateBaseUrl(url)) fieldError = m.errors.badUrl;
-		else if (cType === 'anthropic' && validateKey(key)) fieldError = m.errors.required('API key');
+		else if (!edit && cType === 'anthropic' && validateKey(key)) fieldError = m.errors.required('API key');
 		if (fieldError) return;
 		const models = cModels.split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-		const input = { type: cType, baseUrl: url.trim(), key: key.trim() || undefined, models: models.length ? models : undefined };
+		const input = { type: cType, baseUrl: url.trim(), key: key.trim() || undefined, models: models.length || edit ? models : undefined };
 		busy = true;
 		try {
 			const r = await api.testProvider(name, input);
@@ -232,7 +248,7 @@
 					<div class="field">
 						<label for="ap-key">{t.key}</label>
 						<input id="ap-key" class="input mono" type="password" autocomplete="off" bind:value={key} aria-invalid={!!fieldError} aria-describedby="ap-key-help" />
-						<p class="help" class:error={!!fieldError} id="ap-key-help">{fieldError || t.keyHelp}</p>
+						<p class="help" class:error={!!fieldError} id="ap-key-help">{fieldError || (edit ? t.keepKey : t.keyHelp)}</p>
 					</div>
 					<details>
 						<summary class="cap">{t.endpoint}</summary>
@@ -246,7 +262,7 @@
 					<div class="form-grid">
 						<div class="field">
 							<label for="cp-name">{t.customName}</label>
-							<input id="cp-name" class="input mono" placeholder="lmstudio" bind:value={cName} autocomplete="off" aria-describedby="cp-name-help" />
+							<input id="cp-name" class="input mono" placeholder="lmstudio" bind:value={cName} readonly={!!edit} autocomplete="off" aria-describedby="cp-name-help" />
 							<p class="help" id="cp-name-help">{t.customNameHelp}</p>
 						</div>
 						<div class="field">
@@ -271,7 +287,7 @@
 					<div class="field">
 						<label for="cp-key">{cType === 'anthropic' ? t.key : t.customKey}</label>
 						<input id="cp-key" class="input mono" type="password" autocomplete="off" bind:value={key} aria-describedby="cp-key-help" />
-						<p class="help" id="cp-key-help">{t.keyHelp}</p>
+						<p class="help" id="cp-key-help">{edit ? t.keepKey : t.keyHelp}</p>
 					</div>
 					<div class="field">
 						<label for="cp-models">{t.customModels}</label>
@@ -293,17 +309,21 @@
 				{/if}
 
 				<div class="modal-foot">
-					<button class="btn secondary" onclick={reset}><Icon name="back" size={16} />{t.back}</button>
+					{#if edit}
+						<Dialog.Close class="btn secondary">{t.cancel}</Dialog.Close>
+					{:else}
+						<button class="btn secondary" onclick={reset}><Icon name="back" size={16} />{t.back}</button>
+					{/if}
 					{#if chosen.auth === 'none'}
 						{#if found}
-							<button class="btn primary" disabled={busy} onclick={addOllama}>{t.add}</button>
+							<button class="btn primary" disabled={busy} onclick={addOllama}>{edit ? t.save : t.add}</button>
 						{:else}
 							<button class="btn primary" disabled={busy} onclick={findOllama}>{busy ? t.finding : t.find}</button>
 						{/if}
 					{:else if chosen.auth === 'key'}
-						<button class="btn primary" disabled={busy} onclick={testAndAdd}>{busy ? t.working : t.testAndAdd}</button>
+						<button class="btn primary" disabled={busy} onclick={testAndAdd}>{busy ? t.working : edit ? t.testAndSave : t.testAndAdd}</button>
 					{:else if chosen.auth === 'custom'}
-						<button class="btn primary" disabled={busy} onclick={testAndAddCustom}>{busy ? t.working : t.testAndAdd}</button>
+						<button class="btn primary" disabled={busy} onclick={testAndAddCustom}>{busy ? t.working : edit ? t.testAndSave : t.testAndAdd}</button>
 					{/if}
 				</div>
 			{/if}

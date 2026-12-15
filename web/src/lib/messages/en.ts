@@ -86,11 +86,16 @@ export const en = {
 		models: (n: number) => `${n} model${n === 1 ? '' : 's'}`,
 		more: (n: number) => `+${n}`,
 		added: (label: string) => `${label} added`,
+		edit: 'Edit',
+		saved: (label: string) => `${label} saved`,
 		removed: (label: string) => `${label} removed. Its key was deleted from auth.json.`
 	},
 	addProvider: {
 		title: 'Add a provider',
 		pickBody: 'Choose where the model runs. You can add more later.',
+		save: 'Save',
+		testAndSave: 'Test and save',
+		keepKey: 'Leave empty to keep the saved key.',
 		alreadyAdded: 'Already added',
 		recommended: 'Recommended to start',
 		about: {
