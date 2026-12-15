@@ -169,6 +169,12 @@ Instructions support Markdown source and preview, preserving newlines and indent
 manifest. Tools selects the available capabilities; Policy sets Allow, Ask or Deny. Output,
 Limits, Run, Records and File are under **Advanced options**. Drafts survive a page reload.
 Edits patch only the YAML values involved, preserving template comments and untouched includes.
+The YAML tab is editable and follows the fields; a problem in the list leads to its field, or to
+its line when the YAML does not parse.
+
+Opening a saved agent from **Agents** uses the same workbench, without File (rename from the
+list). **Save** or Ctrl+S writes it; if the file changed on disk meanwhile, you choose to reload
+or overwrite, and leaving with unsaved changes asks first.
 
 **Start trial** builds an ephemeral agent from the current settings. Its tools execute for
 real, with approvals in the conversation, but its history and journal are not saved. After
@@ -191,11 +197,15 @@ manifest): if another mani process already runs its triggers, **Schedules** show
 locked with that process's PID, and does not start a second daemon. Saving the manifest, or the
 provider settings, replaces the daemon after the task in flight finishes.
 
-**Schedules** lists each agent with its triggers, their next and last start, the queue (in memory
-or durable, with its counts) and the last run. **Pause** stops an agent's triggers without
+**Schedules** is one table with a row per trigger, grouped by agent: when it starts and its task,
+the next and last start, and the agent's last run. **Pause** stops an agent's triggers without
 touching the manifest; the choice is saved in `<dir>/.mani/schedules.json` and survives a
 restart. **Run now** queues one task with source `manual`. A webhook that cannot listen on its
-`addr` shows the error in place of its next start.
+`addr` shows the error in place of its next start. **New schedule** adds an interval, daily or
+webhook trigger to an agent, and the bin on a row removes it: both change only that entry of
+`run.triggers`, and a file changed meanwhile is an error, never an overwrite. With a durable
+queue, failed tasks show as "N failed" on the agent; the queue itself is set in the agent's Run
+section.
 
 A triggered run that hits an `ask` does not fail: it waits in **Approvals** until you choose
 **Allow** or **Deny**, for that call only, or until `run.approval_timeout` passes (default `1h`),

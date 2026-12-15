@@ -39,9 +39,11 @@ library.
   are in the journal, not among the conversations. A relative `run.scheduler.path` counts from
   the console folder.
 
-- **Schedules and Approvals in the console.** Schedules lists each agent's triggers with their
-  next and last start, the queue and the last run, with Pause/Resume (saved in
-  `.mani/schedules.json`, the manifest is untouched) and Run now. Approvals shows the waiting
+- **Schedules and Approvals in the console.** Schedules is one table, a row per trigger grouped
+  by agent: when it starts, its task, next and last start, the agent's last run, and a "N failed"
+  signal from a durable queue. Pause/Resume is per agent (saved in `.mani/schedules.json`, the
+  manifest is untouched), Run now per trigger. **New schedule** adds a trigger from a dialog and
+  the bin removes one, both editing `run.triggers` in place with the version check, comments kept. Approvals shows the waiting
   `ask` requests of triggered runs with a countdown, Allow and Deny for that call only, and a link
   to edit the policy; a waiting count sits on the sidebar and in the tab title. Home opens with
   "Waiting for you" and "Next starts". A run's detail says when a call was decided in Approvals.
@@ -56,7 +58,8 @@ library.
   segments, with less-used fields under Advanced options. Provider and model both use dropdowns;
   model choices refresh for the selected provider without discarding existing unlisted values.
   Templates, imports, draft restoration
-  and precise YAML edits remain intact. Trials still run real tools with inline approvals;
+  and precise YAML edits remain intact. The YAML tab is an editable CodeMirror panel, and a
+  problem leads to its line. Trials still run real tools with inline approvals;
   changed settings require an explicit fresh trial instead of replaying actions.
   Workspace Browse uses an authenticated OS-native directory dialog and returns the absolute
   selected path, including outside the console folder. Manifest destinations remain confined
@@ -155,8 +158,9 @@ library.
 - **Agents in `mani web` (third milestone, first half).** The Agents page lists every manifest in
   the folder and its subfolders, with its model, tools, triggers and state: ready, with problems,
   or not valid YAML. Agents can be duplicated, renamed (file and `identity.name` together) and
-  deleted. The editor opens one on its eight blocks, each with a form, next to the YAML in an
-  editable panel; fields and text follow each other both ways. Saving changes only the characters
+  deleted. A saved agent opens in the same workbench as a new one, without the File section
+  (rename it from the list), next to the YAML in an editable panel; fields and text follow each
+  other both ways. Saving changes only the characters
   of the values you touched: comments, their alignment, key order, quoting and `!include` stay as
   written. Problems are listed with their line as you type, and each leads to its field. A file
   changed on disk reloads by itself when there are no local edits; with local edits, saving over
