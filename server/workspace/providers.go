@@ -236,8 +236,9 @@ func (s *Server) handlePutProvider(w http.ResponseWriter, r *http.Request) {
 	switch e.auth {
 	case "key", "optional":
 		if in.Key != "" {
-			auth.Set(name, config.Credential{Type: config.CredAPI, Key: in.Key})
-			if err := config.SaveAuth(auth); err != nil {
+			if err := config.UpdateAuth(func(a *config.Auth) {
+				a.Set(name, config.Credential{Type: config.CredAPI, Key: in.Key})
+			}); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -362,14 +363,7 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	auth, err := config.LoadAuth()
-	if err == nil {
-		if _, had := auth.Get(name); had {
-			auth.Delete(name)
-			err = config.SaveAuth(auth)
-		}
-	}
-	if err != nil {
+	if err := config.UpdateAuth(func(a *config.Auth) { a.Delete(name) }); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -532,12 +526,9 @@ func (s *Server) handleDeviceStart(w http.ResponseWriter, r *http.Request) {
 func (s *Server) saveCopilot(token string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	auth, err := config.LoadAuth()
-	if err != nil {
-		return err
-	}
-	auth.Set("copilot", config.Credential{Type: config.CredOAuth, Refresh: token})
-	if err := config.SaveAuth(auth); err != nil {
+	if err := config.UpdateAuth(func(a *config.Auth) {
+		a.Set("copilot", config.Credential{Type: config.CredOAuth, Refresh: token})
+	}); err != nil {
 		return err
 	}
 	return config.Update(func(c *config.Config) error {

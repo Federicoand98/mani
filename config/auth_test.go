@@ -1,9 +1,11 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -71,5 +73,37 @@ func TestSecrets_OldFileWithoutSection(t *testing.T) {
 	a.SetSecret("A", "1") // must not panic on a nil map
 	if v, _ := a.Secret("A"); v != "1" {
 		t.Errorf("Secret(A) = %q", v)
+	}
+}
+
+func TestUpdateAuth_Concurrent(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := fmt.Sprintf("S%d", i)
+			errs <- UpdateAuth(func(a *Auth) { a.SetSecret(name, name) })
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := LoadAuth()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("S%d", i)
+		if v, ok := a.Secret(name); !ok || v != name {
+			t.Errorf("Secret(%s) = %q, %v: a concurrent update was lost", name, v, ok)
+		}
 	}
 }

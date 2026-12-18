@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -81,6 +82,23 @@ func SaveAuth(a Auth) error {
 	}
 
 	return os.Rename(tmp, path)
+}
+
+var authMu sync.Mutex
+
+// UpdateAuth reads auth.json, applies fn and saves it, so two updates in this
+// process never undo each other. An unreadable file is not overwritten.
+// ponytail: in-process lock only; a file lock if two mani processes write at once.
+func UpdateAuth(fn func(*Auth)) error {
+	authMu.Lock()
+	defer authMu.Unlock()
+
+	a, err := LoadAuth()
+	if err != nil {
+		return err
+	}
+	fn(&a)
+	return SaveAuth(a)
 }
 
 func (a Auth) Get(provider string) (Credential, bool) {

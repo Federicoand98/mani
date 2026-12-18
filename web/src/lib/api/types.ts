@@ -402,3 +402,40 @@ export interface Approval {
 export interface ApprovalDecision {
   decision: 'allow' | 'deny';
 }
+/**
+ * MCPTestInput asks to connect to one server of a manifest that may not be
+ * saved yet. Path places the text, so !include resolves next to the file.
+ */
+export interface MCPTestInput {
+  text: string;
+  path: string;
+  server: string;
+}
+/**
+ * MCPTestResult is what the server offers: every tool, whatever `tools:` says,
+ * so the console can tick the ones to keep.
+ */
+export interface MCPTestResult {
+  ok: boolean;
+  transport?: string; // streamable, sse or stdio
+  tools: MCPTool[];
+  error?: string;
+}
+export interface MCPTool {
+  name: string;
+  description: string;
+}
+/**
+ * Secret is a name in auth.json; its value never leaves the server. Env says
+ * the environment defines the name, so ${VAR} uses that instead.
+ */
+export interface Secret {
+  name: string;
+  env: boolean;
+}
+export interface SecretList {
+  secrets: Secret[];
+}
+export interface SecretInput {
+  value: string;
+}

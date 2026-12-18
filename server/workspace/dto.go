@@ -383,3 +383,40 @@ type Approval struct {
 type ApprovalDecision struct {
 	Decision string `json:"decision" tstype:"'allow' | 'deny'"`
 }
+
+// MCPTestInput asks to connect to one server of a manifest that may not be
+// saved yet. Path places the text, so !include resolves next to the file.
+type MCPTestInput struct {
+	Text   string `json:"text"`
+	Path   string `json:"path"`
+	Server string `json:"server"`
+}
+
+// MCPTestResult is what the server offers: every tool, whatever `tools:` says,
+// so the console can tick the ones to keep.
+type MCPTestResult struct {
+	OK        bool      `json:"ok"`
+	Transport string    `json:"transport,omitempty"` // streamable, sse or stdio
+	Tools     []MCPTool `json:"tools"`
+	Error     string    `json:"error,omitempty"`
+}
+
+type MCPTool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// Secret is a name in auth.json; its value never leaves the server. Env says
+// the environment defines the name, so ${VAR} uses that instead.
+type Secret struct {
+	Name string `json:"name"`
+	Env  bool   `json:"env"`
+}
+
+type SecretList struct {
+	Secrets []Secret `json:"secrets"`
+}
+
+type SecretInput struct {
+	Value string `json:"value"`
+}

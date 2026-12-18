@@ -6,6 +6,10 @@ import type {
 	AgentWrite,
 	APIError,
 	CheckResult,
+	MCPTestInput,
+	MCPTestResult,
+	SecretInput,
+	SecretList,
 	Draft,
 	TemplateList,
 	FolderList,
@@ -96,6 +100,7 @@ export const agentsApi = {
 	create: (path: string, text: string) => call<AgentFile>('POST', a(path), { text }),
 	remove: (path: string) => call<null>('DELETE', a(path)),
 	check: (text: string, path: string) => call<CheckResult>('POST', '/agents/check', { text, path }),
+	testMcp: (input: MCPTestInput) => call<MCPTestResult>('POST', '/mcp/test', input),
 	folders: (path: string) => call<FolderList>('GET', '/folders?path=' + encodeURIComponent(path)),
 	pickFolder: (path: string, signal?: AbortSignal) => call<NativeFolderResult>('POST', '/folders/pick', { path }, signal),
 	templates: () => call<TemplateList>('GET', '/templates'),
@@ -120,6 +125,13 @@ export const schedulesApi = {
 	resume: (path: string) => call<null>('POST', sc(path) + '/resume'),
 	runNow: (path: string, trigger: string) =>
 		call<null>('POST', sc(path) + '/' + encodeURIComponent(trigger) + '/run')
+};
+
+const sec = (name: string) => '/secrets/' + encodeURIComponent(name);
+export const secretsApi = {
+	list: () => call<SecretList>('GET', '/secrets'),
+	set: (name: string, value: string) => call<null>('PUT', sec(name), { value } satisfies SecretInput),
+	remove: (name: string) => call<null>('DELETE', sec(name))
 };
 
 export const approvalsApi = {
