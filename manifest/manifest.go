@@ -70,10 +70,13 @@ type SubagentSpec struct {
 }
 
 type MCPSpec struct {
-	Name    string   `yaml:"name"`
-	Command string   `yaml:"command"`
-	Args    []string `yaml:"args"`
-	URL     string   `yaml:"url"`
+	Name    string            `yaml:"name"`
+	Command string            `yaml:"command"`
+	Args    []string          `yaml:"args"`
+	URL     string            `yaml:"url"`
+	Headers map[string]string `yaml:"headers"` // url only; values may use ${VAR}
+	Tools   []string          `yaml:"tools"`   // empty = every tool of the server
+	Risk    RiskName          `yaml:"risk"`    // "" = network with url, execute with command
 }
 
 // --- 3. context ---
@@ -545,6 +548,16 @@ func expandEnvString(s string, line int) (string, error) {
 		return "", fmt.Errorf("line %d: environment variable %s is not set", line, strings.Join(missing, ", "))
 	}
 	return out, nil
+}
+
+// MatchHost reports whether a policy.network pattern matches a lowercase
+// host: an exact host, or "*.example.com" for any subdomain of example.com.
+func MatchHost(pattern, host string) bool {
+	pattern = strings.ToLower(pattern)
+	if strings.HasPrefix(pattern, "*.") {
+		return strings.HasSuffix(host, pattern[1:])
+	}
+	return pattern == host
 }
 
 func (r RiskName) Core() core.RiskLevel {

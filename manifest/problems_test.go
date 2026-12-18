@@ -124,3 +124,70 @@ func TestCheck_ApprovalTimeout(t *testing.T) {
 		}
 	}
 }
+
+// capabilities.mcp entries (M7-4, M7-5, M7-6, M7-14): every malformed entry is
+// one Problem with its path and line. The head takes lines 1-4, so
+// "capabilities:" is line 5, "mcp:" line 6 and the first entry starts at line 7.
+func TestCheck_MCPEntries(t *testing.T) {
+	head := "identity:\n  name: demo\n  provider: ollama\n  model: m\n"
+	for _, c := range []struct {
+		name string
+		yaml string
+		path string // "" = no problems
+		line int
+		text string
+	}{
+		{"remote with headers, tools and risk", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      headers:\n        Authorization: Bearer literal\n      tools: [search, read_issue]\n      risk: network\n", "", 0, ""},
+		{"remote with risk execute", "capabilities:\n  mcp:\n    - name: gh\n      url: http://localhost:8080/mcp\n      risk: execute\n", "", 0, ""},
+		{"local with args and risk", "capabilities:\n  mcp:\n    - name: fs\n      command: npx\n      args: [-y, server-fs]\n      risk: execute\n", "", 0, ""},
+		{"local with risk none", "capabilities:\n  mcp:\n    - name: fs\n      command: npx\n      risk: none\n", "", 0, ""},
+		{"local with risk write", "capabilities:\n  mcp:\n    - name: fs\n      command: npx\n      risk: write\n", "", 0, ""},
+		{"existing flow-style remote entry", "capabilities:\n  mcp:\n    - { name: deepwiki, url: \"https://mcp.deepwiki.com/mcp\" }\n", "", 0, ""},
+		{"name missing", "capabilities:\n  mcp:\n    - url: https://api.example.com/mcp\n", "capabilities.mcp[0]", 7, "name"},
+		{"name duplicate", "capabilities:\n  mcp:\n    - name: gh\n      url: https://a.example.com/mcp\n    - name: gh\n      url: https://b.example.com/mcp\n", "capabilities.mcp[1].name", 9, "gh"},
+		{"neither command nor url", "capabilities:\n  mcp:\n    - name: gh\n", "capabilities.mcp[0]", 7, "url"},
+		{"both command and url", "capabilities:\n  mcp:\n    - name: gh\n      command: npx\n      url: https://api.example.com/mcp\n", "capabilities.mcp[0]", 7, "url"},
+		{"url not http(s)", "capabilities:\n  mcp:\n    - name: gh\n      url: ftp://api.example.com/mcp\n", "capabilities.mcp[0].url", 8, "url"},
+		{"url without host", "capabilities:\n  mcp:\n    - name: gh\n      url: https:///mcp\n", "capabilities.mcp[0].url", 8, "url"},
+		{"headers on a command server", "capabilities:\n  mcp:\n    - name: fs\n      command: npx\n      headers:\n        X-Key: abc\n", "capabilities.mcp[0].headers", 9, "headers"},
+		{"args on a url server", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      args: [-v]\n", "capabilities.mcp[0].args", 9, "args"},
+		{"risk outside the enum", "capabilities:\n  mcp:\n    - name: fs\n      command: npx\n      risk: dangerous\n", "capabilities.mcp[0].risk", 9, "risk"},
+		{"url server with risk none", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      risk: none\n", "capabilities.mcp[0].risk", 9, "risk"},
+		{"url server with risk write", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      risk: write\n", "capabilities.mcp[0].risk", 9, "risk"},
+		{"empty tool name", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      tools:\n        - search\n        - \"\"\n", "capabilities.mcp[0].tools[1]", 11, "tools"},
+		{"typo key in an entry", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      header:\n        X-Key: abc\n", "", 9, "header"},
+		// policy.network.allow (M7-6): the url's host must match a pattern, with
+		// the semantics of the network policy (exact host or *.domain).
+		{"host in the allowlist", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\npolicy:\n  network:\n    allow: [api.example.com]\n", "", 0, ""},
+		{"host matched by a wildcard", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\npolicy:\n  network:\n    allow: [\"*.example.com\"]\n", "", 0, ""},
+		{"uppercase host with a port", "capabilities:\n  mcp:\n    - name: gh\n      url: https://API.Example.com:8443/mcp\npolicy:\n  network:\n    allow: [api.example.com]\n", "", 0, ""},
+		{"host not in the allowlist", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.other.org/mcp\npolicy:\n  network:\n    allow: [\"*.example.com\"]\n", "capabilities.mcp[0].url", 8, "api.other.org"},
+		{"deny list only", "capabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\npolicy:\n  network:\n    deny: [evil.org]\n", "", 0, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, ps := Check([]byte(head+c.yaml), t.TempDir())
+			if c.line == 0 {
+				if len(ps) != 0 {
+					t.Errorf("problems %+v, want none", ps)
+				}
+				return
+			}
+			if len(ps) != 1 || ps[0].Path != c.path || ps[0].Line != c.line || !strings.Contains(ps[0].Message, c.text) {
+				t.Errorf("problems %+v, want one at %q line %d containing %q", ps, c.path, c.line, c.text)
+			}
+		})
+	}
+}
+
+// headers, tools and risk reach the decoded Spec.
+func TestCheck_MCPRemoteFieldsDecoded(t *testing.T) {
+	src := "identity:\n  name: demo\n  provider: ollama\n  model: m\ncapabilities:\n  mcp:\n    - name: gh\n      url: https://api.example.com/mcp\n      headers:\n        Authorization: Bearer literal\n      tools: [search, read_issue]\n      risk: network\n"
+	spec, ps := Check([]byte(src), t.TempDir())
+	if len(ps) != 0 || len(spec.Capabilities.MCP) != 1 {
+		t.Fatalf("problems %+v, mcp %+v", ps, spec.Capabilities.MCP)
+	}
+	got := spec.Capabilities.MCP[0]
+	if got.Headers["Authorization"] != "Bearer literal" || strings.Join(got.Tools, ",") != "search,read_issue" || got.Risk != "network" {
+		t.Errorf("decoded entry = %+v", got)
+	}
+}

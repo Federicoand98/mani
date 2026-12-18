@@ -3,7 +3,9 @@ package manifest
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -152,6 +154,51 @@ func (s Spec) Problems() []Problem {
 			}
 		} else if !IsBuiltinTool(ref.Name) {
 			add(at, "tool unknown %q (built-in: %s)", ref.Name, strings.Join(BuiltinTools(), ", "))
+		}
+	}
+
+	// --- capabilities.mcp ---
+	mcpNames := map[string]bool{}
+	for i, m := range s.Capabilities.MCP {
+		at := fmt.Sprintf("capabilities.mcp[%d]", i)
+		if m.Name == "" {
+			add(at, "capabilities.mcp[%d]: name required", i)
+		} else if mcpNames[m.Name] {
+			add(at+".name", "mcp server %q declared twice", m.Name)
+		}
+		mcpNames[m.Name] = true
+
+		if (m.Command == "") == (m.URL == "") {
+			add(at, "mcp server %q: exactly one of command and url required", m.Name)
+		}
+		if m.URL != "" {
+			if u, err := url.Parse(m.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+				add(at+".url", "mcp server %q: url must be http(s)://host/...", m.Name) // never echo it: ${VAR} may hold a Secret
+			} else if allow := s.Policy.Network.Allow; len(allow) > 0 && !slices.ContainsFunc(allow, func(p string) bool {
+				return MatchHost(p, strings.ToLower(u.Hostname()))
+			}) {
+				add(at+".url", "mcp server %q: host %q is not in policy.network.allow", m.Name, u.Hostname())
+			}
+		}
+		if len(m.Headers) > 0 && m.URL == "" {
+			add(at+".headers", "mcp server %q: headers only with url", m.Name)
+		}
+		if len(m.Args) > 0 && m.Command == "" {
+			add(at+".args", "mcp server %q: args only with command", m.Name)
+		}
+		switch m.Risk {
+		case "", "network", "execute":
+		case "none", "write":
+			if m.URL != "" {
+				add(at+".risk", "mcp server %q: risk %q not allowed with url (network|execute)", m.Name, m.Risk)
+			}
+		default:
+			add(at+".risk", "mcp server %q: risk %q not valid (none|write|execute|network)", m.Name, m.Risk)
+		}
+		for j, name := range m.Tools {
+			if strings.TrimSpace(name) == "" {
+				add(fmt.Sprintf("%s.tools[%d]", at, j), "mcp server %q: tools[%d] is empty", m.Name, j)
+			}
 		}
 	}
 

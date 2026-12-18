@@ -98,7 +98,7 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 		host := strings.ToLower(u.Hostname())
 
 		for _, p := range spec.Deny {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return fmt.Errorf("[network policy]: host %q is denied", host)
 			}
 		}
@@ -108,7 +108,7 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 		}
 
 		for _, p := range spec.Allow {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return nil
 			}
 		}
@@ -123,14 +123,6 @@ func serializeInput(in map[string]any) string {
 	return string(b)
 }
 
-func matchHost(pattern, host string) bool {
-	pattern = strings.ToLower(pattern)
-	if strings.HasPrefix(pattern, "*.") {
-		return strings.HasSuffix(host, pattern[1:])
-	}
-	return pattern == host
-}
-
 func hostAllowedFunc(spec manifest.NetworkSpec) func(string) bool {
 	if len(spec.Allow) == 0 && len(spec.Deny) == 0 {
 		return nil
@@ -138,7 +130,7 @@ func hostAllowedFunc(spec manifest.NetworkSpec) func(string) bool {
 	return func(host string) bool {
 		host = strings.ToLower(host)
 		for _, p := range spec.Deny {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return false
 			}
 		}
@@ -146,7 +138,7 @@ func hostAllowedFunc(spec manifest.NetworkSpec) func(string) bool {
 			return true
 		}
 		for _, p := range spec.Allow {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return true
 			}
 		}
