@@ -1,8 +1,13 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,9 +15,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Federicoand98/mani/tool"
 )
 
 var testHeaders = map[string]string{"Authorization": "Bearer x", "X-Api-Key": "k"}
@@ -271,5 +280,285 @@ func TestHeaderTransportOnlyToServerHost(t *testing.T) {
 	resp.Body.Close()
 	if leaked != "" {
 		t.Fatalf("header leaked to another host: %q", leaked)
+	}
+}
+
+// ------------------- Reconnect (M7-8) ----------------------------
+
+// countingServer builds an MCP server with one tool "work" that counts its runs and,
+// when block is non-nil, waits for ctx or block before answering.
+func countingServer(runs *atomic.Int32, block <-chan struct{}) *mcpsdk.Server {
+	return countingServerStarted(runs, block, nil)
+}
+
+// countingServerStarted is countingServer that also closes started when the tool runs.
+func countingServerStarted(runs *atomic.Int32, block <-chan struct{}, started chan struct{}) *mcpsdk.Server {
+	s := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "fake", Version: "0"}, nil)
+	s.AddTool(&mcpsdk.Tool{Name: "work", InputSchema: map[string]any{"type": "object"}},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+			if runs.Add(1) == 1 && started != nil {
+				close(started)
+			}
+			if block != nil {
+				select {
+				case <-ctx.Done():
+				case <-block:
+				}
+			}
+			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "done"}}}, nil
+		})
+	return s
+}
+
+func streamable(srv *mcpsdk.Server) http.Handler {
+	return mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return srv }, nil)
+}
+
+// rpcWatcher counts initialize POSTs and lets a test intercept the first tools/call POST.
+type rpcWatcher struct {
+	next  http.Handler
+	inits atomic.Int32
+	// onCall, if set, handles the first tools/call POST instead of next.
+	onCall func(w http.ResponseWriter, req *http.Request)
+	used   atomic.Bool
+}
+
+func (h *rpcWatcher) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	method := ""
+	if req.Method == http.MethodPost {
+		body, _ := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal(body, &msg)
+		method = msg.Method
+	}
+	if method == "initialize" {
+		h.inits.Add(1)
+	}
+	if method == "tools/call" && h.onCall != nil && h.used.CompareAndSwap(false, true) {
+		h.onCall(w, req)
+		return
+	}
+	h.next.ServeHTTP(w, req)
+}
+
+func workTool(t *testing.T, sess *Session) tool.Tool {
+	t.Helper()
+	tools := sess.Tools()
+	if len(tools) != 1 {
+		t.Fatalf("tools = %d, want 1", len(tools))
+	}
+	return tools[0]
+}
+
+// A 404 on a call with a session id means the server forgot the session: mani opens a
+// new one and repeats the call once (M7-8).
+func TestReconnectOnSessionExpired(t *testing.T) {
+	var runs atomic.Int32
+	h := &rpcWatcher{next: streamable(countingServer(&runs, nil))}
+	h.onCall = func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Mcp-Session-Id") == "" {
+			t.Errorf("tools/call without Mcp-Session-Id")
+		}
+		http.Error(w, "session not found", http.StatusNotFound)
+	}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+
+	sess := connect(t, ServerSpec{Name: "remote", URL: ts.URL})
+	out, err := workTool(t, sess).Execute(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("Execute after expired session: %v", err)
+	}
+	if out != "done" {
+		t.Errorf("Execute = %q, want done", out)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("tool ran %d times, want 1", n)
+	}
+	if n := h.inits.Load(); n != 2 {
+		t.Errorf("initialize sent %d times, want 2 (one reconnect)", n)
+	}
+}
+
+// The server restarts on the same address: the old session is gone, the call is
+// repeated on a new one.
+func TestReconnectAfterServerRestart(t *testing.T) {
+	var runs atomic.Int32
+	a := httptest.NewServer(streamable(countingServer(&runs, nil)))
+	addr := a.Listener.Addr().String()
+	sess := connect(t, ServerSpec{Name: "remote", URL: a.URL})
+	a.CloseClientConnections()
+	a.Close()
+
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		t.Skipf("cannot listen again on %s: %v", addr, err)
+	}
+	b := httptest.NewUnstartedServer(streamable(countingServer(&runs, nil)))
+	b.Listener.Close()
+	b.Listener = l
+	b.Start()
+	t.Cleanup(func() { b.CloseClientConnections(); b.Close() })
+
+	out, err := workTool(t, sess).Execute(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatalf("Execute after server restart: %v", err)
+	}
+	if out != "done" {
+		t.Errorf("Execute = %q, want done", out)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("tool ran %d times, want 1", n)
+	}
+}
+
+// A timeout happens after the call was sent: it is never repeated.
+func TestNoRetryAfterTimeout(t *testing.T) {
+	var runs atomic.Int32
+	release, started := make(chan struct{}), make(chan struct{})
+	h := &rpcWatcher{next: streamable(countingServerStarted(&runs, release, started))}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	sess := connect(t, ServerSpec{Name: "remote", URL: ts.URL})
+	t.Cleanup(func() { close(release) })
+
+	// The deadline expires once the tool is running, never before the POST arrives.
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	go func() {
+		<-started
+		cancel(context.DeadlineExceeded)
+	}()
+	if _, err := workTool(t, sess).Execute(ctx, map[string]any{}); err == nil {
+		t.Fatal("Execute succeeded, want timeout error")
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("tool ran %d times, want 1", n)
+	}
+	if n := h.inits.Load(); n != 1 {
+		t.Errorf("initialize sent %d times, want 1 (no reconnect after send)", n)
+	}
+}
+
+// discardWriter swallows the response so the client never sees it.
+type discardWriter struct{ h http.Header }
+
+func (d *discardWriter) Header() http.Header         { return d.h }
+func (d *discardWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (d *discardWriter) WriteHeader(int)             {}
+func (d *discardWriter) Flush()                      {}
+
+// The connection drops after the tool ran: the call is not repeated.
+func TestNoRetryOnInterruptedResponse(t *testing.T) {
+	var runs atomic.Int32
+	h := &rpcWatcher{}
+	h.next = streamable(countingServer(&runs, nil))
+	h.onCall = func(w http.ResponseWriter, req *http.Request) {
+		h.next.ServeHTTP(&discardWriter{h: http.Header{}}, req)
+		if runs.Load() != 1 {
+			t.Errorf("tool did not run before the abort")
+		}
+		panic(http.ErrAbortHandler)
+	}
+	ts := httptest.NewUnstartedServer(h)
+	ts.Config.ErrorLog = log.New(io.Discard, "", 0)
+	ts.Start()
+	t.Cleanup(ts.Close)
+	sess := connect(t, ServerSpec{Name: "remote", URL: ts.URL})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := workTool(t, sess).Execute(ctx, map[string]any{}); err == nil {
+		t.Fatal("Execute succeeded, want error")
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("tool ran %d times, want 1", n)
+	}
+	if n := h.inits.Load(); n != 1 {
+		t.Errorf("initialize sent %d times, want 1 (no reconnect after send)", n)
+	}
+}
+
+// The server is gone for good: the one reconnect fails and Execute returns an error.
+func TestReconnectFailsWhenServerGone(t *testing.T) {
+	var runs atomic.Int32
+	ts := httptest.NewServer(streamable(countingServer(&runs, nil)))
+	sess := connect(t, ServerSpec{Name: "remote", URL: ts.URL})
+	ts.CloseClientConnections()
+	ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := workTool(t, sess).Execute(ctx, map[string]any{}); err == nil {
+		t.Fatal("Execute succeeded, want error")
+	}
+	if ctx.Err() != nil {
+		t.Error("Execute only returned at the deadline: it hung on a dead server")
+	}
+}
+
+// dialFailOnce, when armed, fails the next tools/call POST with a dial error, as if
+// the server refused the connection: nothing was sent. It is installed once, before
+// any test runs, so no test writes baseTransport while a session goroutine reads it.
+type dialFailOnce struct{ armed atomic.Bool }
+
+var dialFail = &dialFailOnce{}
+
+func init() { baseTransport = dialFail }
+
+func (d *dialFailOnce) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && req.Body != nil {
+		body, _ := io.ReadAll(req.Body)
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"tools/call"`)) && d.armed.CompareAndSwap(true, false) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		}
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// A connection refused before sending: mani reconnects and repeats the call once.
+func TestReconnectOnDialRefused(t *testing.T) {
+	dialFail.armed.Store(true)
+	t.Cleanup(func() { dialFail.armed.Store(false) })
+
+	var runs atomic.Int32
+	h := &rpcWatcher{next: streamable(countingServer(&runs, nil))}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	sess := connect(t, ServerSpec{Name: "remote", URL: ts.URL})
+
+	if _, err := workTool(t, sess).Execute(context.Background(), map[string]any{}); err != nil {
+		t.Fatalf("Execute after refused dial: %v", err)
+	}
+	if n := runs.Load(); n != 1 {
+		t.Errorf("tool ran %d times, want 1", n)
+	}
+	if n := h.inits.Load(); n != 2 {
+		t.Errorf("initialize sent %d times, want 2 (one reconnect)", n)
+	}
+}
+
+// After Close, a call fails and never opens a new session.
+func TestNoReconnectAfterClose(t *testing.T) {
+	var runs atomic.Int32
+	h := &rpcWatcher{next: streamable(countingServer(&runs, nil))}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	sess, err := Connect(context.Background(), ServerSpec{Name: "remote", URL: ts.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := workTool(t, sess)
+	sess.Close()
+
+	if _, err := work.Execute(context.Background(), map[string]any{}); err == nil {
+		t.Fatal("Execute after Close succeeded")
+	}
+	if n := h.inits.Load(); n != 1 {
+		t.Errorf("initialize sent %d times, want 1 (no reconnect after Close)", n)
 	}
 }
