@@ -176,6 +176,11 @@ export interface AgentSummary {
    * file was tried (an MCP server that does not answer, a provider), or "".
    */
   startError: string;
+  /**
+   * The start failed because a remote MCP server needs someone to sign in
+   * from the console (M7-11): no run of this agent opens a browser.
+   */
+  needsSignIn: boolean;
 }
 export interface AgentList {
   agents: AgentSummary[];
@@ -354,6 +359,11 @@ export interface Schedule {
   triggers: ScheduleTrigger[];
   queue: ScheduleQueue;
   lastRun?: Run; // the newest run of the agent from a trigger or Run now
+  /**
+   * The daemon did not start because a remote MCP server needs someone to
+   * sign in (M7-11); State stays "error" and it keeps retrying.
+   */
+  needsSignIn: boolean;
 }
 export interface ScheduleTrigger {
   id: string;

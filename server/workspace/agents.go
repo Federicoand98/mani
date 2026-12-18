@@ -110,7 +110,8 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	out := AgentList{Agents: []AgentSummary{}}
 	err := s.eachManifest(func(rel, abs string, data []byte, mod time.Time) {
 		a := summarize(rel, data, filepath.Dir(abs), mod)
-		a.StartError = s.agents.startError(rel, version(data))
+		f := s.agents.startError(rel, version(data))
+		a.StartError, a.NeedsSignIn = f.msg, f.signIn
 		out.Agents = append(out.Agents, a)
 	})
 	if err != nil {

@@ -32,6 +32,7 @@ describe('nextStarts', () => {
 		agent,
 		path: agent + '.yaml',
 		state,
+		needsSignIn: false,
 		triggers: next.map((n, i) => ({ id: `${agent}-${i}`, type: n ? 'every' : 'webhook', next: n, last: '' })),
 		queue: { durable: false }
 	});
@@ -69,7 +70,7 @@ describe('groups', () => {
 		const list: Schedule[] = [
 			{
 				agent: 'a',
-				path: 'a.yaml',
+				path: 'a.yaml', needsSignIn: false,
 				state: 'active',
 				triggers: [
 					trig({ id: 't1', type: 'every', every: '30m', prompt: 'tick', next: 'N1', last: 'L1' }),
@@ -78,10 +79,10 @@ describe('groups', () => {
 				queue: { durable: true, path: 'q/a', stats: { pending: 0, running: 0, failed: 2 } },
 				lastRun: last
 			},
-			{ agent: 'none', path: 'none.yaml', state: 'active', triggers: [], queue: { durable: false } },
+			{ agent: 'none', path: 'none.yaml', needsSignIn: false, state: 'active', triggers: [], queue: { durable: false } },
 			{
 				agent: 'b',
-				path: 'b.yaml',
+				path: 'b.yaml', needsSignIn: false,
 				state: 'paused',
 				error: 'boom',
 				triggers: [trig({ id: 'm', type: 'daily', at: '07:00', prompt: 'morning' })],

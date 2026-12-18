@@ -168,6 +168,9 @@ type AgentSummary struct {
 	// Why the agent's Runtime did not start the last time this version of the
 	// file was tried (an MCP server that does not answer, a provider), or "".
 	StartError string `json:"startError"`
+	// The start failed because a remote MCP server needs someone to sign in
+	// from the console (M7-11): no run of this agent opens a browser.
+	NeedsSignIn bool `json:"needsSignIn"`
 }
 
 type AgentList struct {
@@ -335,6 +338,10 @@ type Schedule struct {
 	Triggers []ScheduleTrigger `json:"triggers"`
 	Queue    ScheduleQueue     `json:"queue"`
 	LastRun  *Run              `json:"lastRun,omitempty"` // the newest run of the agent from a trigger or Run now
+
+	// The daemon did not start because a remote MCP server needs someone to
+	// sign in (M7-11); State stays "error" and it keeps retrying.
+	NeedsSignIn bool `json:"needsSignIn"`
 }
 
 type ScheduleTrigger struct {

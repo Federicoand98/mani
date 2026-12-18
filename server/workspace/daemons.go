@@ -15,6 +15,7 @@ import (
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/internal/scheduler"
 	"github.com/Federicoand98/mani/manifest"
+	"github.com/Federicoand98/mani/tool/mcp"
 )
 
 // daemonPoll is how often the folder is scanned for saved manifests (M6-5).
@@ -47,6 +48,7 @@ type hosted struct {
 	queue   string                 // run.scheduler.path as written; "" in memory
 	state   string                 // active, paused, locked, error
 	err     string
+	signIn  bool // err is mcp.ErrNeedsSignIn (M7-11)
 	retry   bool // an error from outside the file (provider, MCP server): tried again at retryAt
 	fails   int  // failed starts in a row of this version, for the backoff (M7-7)
 	retryAt time.Time
@@ -58,6 +60,7 @@ type hosted struct {
 // hostedStatus is one agent's daemon as Schedules will show it.
 type hostedStatus struct {
 	Agent, Name, State, Err, Queue string
+	SignIn                         bool
 	Triggers                       []manifest.TriggerSpec
 	Daemon                         *app.Daemon
 }
@@ -216,7 +219,7 @@ func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paus
 	// M7-7: a provider or MCP server that does not answer is tried again
 	// with the queue's backoff: base, base*2, base*4...
 	retry := func(err error) *hosted {
-		e.retry, e.fails = true, fails+1
+		e.retry, e.fails, e.signIn = true, fails+1, errors.Is(err, mcp.ErrNeedsSignIn)
 		// ponytail: the wait stops doubling at base*64 (32m by default), never
 		// over a day, and the start is tried forever; give up after N if asked.
 		wait := min(app.QueueBackoff(spec.Run.Scheduler.Retry), 24*time.Hour) << min(fails, 6)
@@ -354,7 +357,7 @@ func (h *daemonHost) status() []hostedStatus {
 			continue
 		}
 		out = append(out, hostedStatus{Agent: rel, Name: e.name, State: e.state, Err: e.err, Queue: e.queue,
-			Triggers: e.trigs, Daemon: e.d})
+			SignIn: e.signIn, Triggers: e.trigs, Daemon: e.d})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Agent < out[j].Agent })
 	return out

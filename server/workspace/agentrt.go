@@ -11,6 +11,7 @@ import (
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/session"
+	"github.com/Federicoand98/mani/tool/mcp"
 )
 
 // buildAgent is app.Build; tests swap it to count builds.
@@ -37,17 +38,20 @@ func (a *agentRuntimes) generation() int {
 	return a.gen
 }
 
-type startFailure struct{ version, msg string }
+type startFailure struct {
+	version, msg string
+	signIn       bool // the error is mcp.ErrNeedsSignIn (M7-11)
+}
 
-// startError is the last build error of the agent at rel, if its file is
-// still the version that failed.
-func (a *agentRuntimes) startError(rel, v string) string {
+// startError is the last build failure of the agent at rel, if its file is
+// still the version that failed; the zero value otherwise.
+func (a *agentRuntimes) startError(rel, v string) startFailure {
 	a.fmu.Lock()
 	defer a.fmu.Unlock()
 	if f, ok := a.failed[rel]; ok && f.version == v {
-		return f.msg
+		return f
 	}
-	return ""
+	return startFailure{}
 }
 
 func (a *agentRuntimes) setFailed(rel string, f *startFailure) {
@@ -113,7 +117,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	if err != nil {
 		err = fmt.Errorf("the agent %s cannot start: %w", rel, err)
 		if ctx.Err() == nil { // not a console or daemon shutting down
-			a.setFailed(rel, &startFailure{v, err.Error()})
+			a.setFailed(rel, &startFailure{v, err.Error(), errors.Is(err, mcp.ErrNeedsSignIn)})
 		}
 		return nil, nil, err
 	}

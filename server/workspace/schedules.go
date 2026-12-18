@@ -38,7 +38,7 @@ func (s *Server) handleListSchedules(w http.ResponseWriter, _ *http.Request) {
 		if name == "" {
 			name = strings.TrimSuffix(filepath.Base(h.Agent), filepath.Ext(h.Agent))
 		}
-		sc := Schedule{Agent: name, Path: h.Agent, State: h.State, Error: h.Err,
+		sc := Schedule{Agent: name, Path: h.Agent, State: h.State, Error: h.Err, NeedsSignIn: h.SignIn,
 			Triggers: scheduleTriggers(h), Queue: ScheduleQueue{Durable: h.Queue != "", Path: h.Queue}}
 		if h.Daemon != nil {
 			if q, err := h.Daemon.QueueStats(); err == nil {

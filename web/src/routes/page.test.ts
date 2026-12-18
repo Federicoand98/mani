@@ -27,7 +27,7 @@ beforeEach(() => {
 	schedules = [
 		{
 			agent: 'digest',
-			path: 'digest.yaml',
+			path: 'digest.yaml', needsSignIn: false,
 			state: 'active',
 			triggers: [
 				{ id: 'hourly', type: 'every', next: '2026-12-14T11:00:00Z', last: '' },
@@ -35,15 +35,15 @@ beforeEach(() => {
 			],
 			queue: { durable: false }
 		},
-		{ agent: 'mailer', path: 'mailer.yaml', state: 'locked', error: 'agent already running in another mani process (pid 7)', triggers: [], queue: { durable: false } },
+		{ agent: 'mailer', path: 'mailer.yaml', needsSignIn: false, state: 'locked', error: 'agent already running in another mani process (pid 7)', triggers: [], queue: { durable: false } },
 		{
 			agent: 'hooked',
-			path: 'hooked.yaml',
+			path: 'hooked.yaml', needsSignIn: false,
 			state: 'active',
 			triggers: [{ id: 'push', type: 'webhook', next: '', last: '', error: 'listen tcp :8080: address already in use' }],
 			queue: { durable: false }
 		},
-		{ agent: 'sleepy', path: 'sleepy.yaml', state: 'paused', triggers: [{ id: 'nightly', type: 'daily', next: '', last: '' }], queue: { durable: false } }
+		{ agent: 'sleepy', path: 'sleepy.yaml', needsSignIn: false, state: 'paused', triggers: [{ id: 'nightly', type: 'daily', next: '', last: '' }], queue: { durable: false } }
 	];
 });
 afterEach(() => {

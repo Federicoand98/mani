@@ -9,7 +9,7 @@ import { addTrigger, deleteTrigger } from '#lib/schedules/schedules.ts';
 const schedules: Schedule[] = [
 	{
 		agent: 'digest',
-		path: 'agents/digest.yaml',
+		path: 'agents/digest.yaml', needsSignIn: false,
 		state: 'active',
 		triggers: [
 			{ id: 'hourly', type: 'every', every: '30m', prompt: 'Summarize the inbox.', next: '2026-12-14T10:30:00Z', last: '' },
@@ -34,7 +34,7 @@ const schedules: Schedule[] = [
 	},
 	{
 		agent: 'locked',
-		path: 'locked.yaml',
+		path: 'locked.yaml', needsSignIn: false,
 		state: 'locked',
 		error: 'agent already running in another mani process (pid 42)',
 		triggers: [{ id: 'nightly', type: 'daily', at: '03:00', next: '', last: '' }],
@@ -42,7 +42,7 @@ const schedules: Schedule[] = [
 	},
 	{
 		agent: 'broken',
-		path: 'sub dir/broken#1.yaml',
+		path: 'sub dir/broken#1.yaml', needsSignIn: false,
 		state: 'error',
 		error: 'run.approval_timeout: invalid duration',
 		triggers: [{ id: 'often', type: 'every', every: '5m', next: '', last: '' }],
@@ -50,7 +50,7 @@ const schedules: Schedule[] = [
 	},
 	{
 		agent: 'sleepy',
-		path: 'sleepy.yaml',
+		path: 'sleepy.yaml', needsSignIn: false,
 		state: 'paused',
 		triggers: [{ id: 'nightly', type: 'daily', at: '22:00', next: '', last: '2026-12-13T22:00:00Z' }],
 		queue: { durable: false }

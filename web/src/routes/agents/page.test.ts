@@ -5,7 +5,7 @@ import type { AgentSummary } from '#lib/api/types.ts';
 
 const agents: AgentSummary[] = [
 	{
-		path: 'agents/digest.yaml',
+		path: 'agents/digest.yaml', needsSignIn: false,
 		name: 'digest',
 		description: 'Summarizes the inbox every half hour.',
 		provider: 'ollama',
@@ -18,7 +18,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'team/ops/watcher.yaml',
+		path: 'team/ops/watcher.yaml', needsSignIn: false,
 		name: 'watcher',
 		description: 'Keeps an eye on the logs.',
 		provider: 'anthropic',
@@ -31,7 +31,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'broken.yaml',
+		path: 'broken.yaml', needsSignIn: false,
 		name: 'broken',
 		description: '',
 		provider: 'openai',
@@ -44,7 +44,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'a.yaml',
+		path: 'a.yaml', needsSignIn: false,
 		name: 'docs-helper',
 		description: '',
 		provider: 'ollama',
