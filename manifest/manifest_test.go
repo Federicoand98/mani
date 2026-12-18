@@ -605,6 +605,120 @@ capabilities:
 	}
 }
 
+// withSecrets installs a LookupSecret backed by a map for the duration of the
+// test and restores the previous one afterwards. calls counts the lookups.
+func withSecrets(t *testing.T, secrets map[string]string) *int {
+	t.Helper()
+	prev := LookupSecret
+	t.Cleanup(func() { LookupSecret = prev })
+	calls := new(int)
+	LookupSecret = func(name string) (string, bool) {
+		*calls++
+		v, ok := secrets[name]
+		return v, ok
+	}
+	return calls
+}
+
+func TestExpandEnvString_Secrets(t *testing.T) {
+	t.Setenv("MANI_TEST_SHARED", "from-env")
+	t.Setenv("MANI_TEST_SHARED_EMPTY", "")
+
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr []string
+	}{
+		{name: "a secret is used when the env var is absent", in: "Bearer ${MANI_TEST_ONLY_SECRET}", want: "Bearer from-secret"},
+		{name: "the environment wins over a secret of the same name", in: "${MANI_TEST_SHARED}", want: "from-env"},
+		{name: "an env var defined but empty still wins over a secret", in: "[${MANI_TEST_SHARED_EMPTY}]", want: "[]"},
+		{
+			name:    "absent in both is an error that points at Secrets",
+			in:      "${MANI_TEST_NOWHERE}",
+			wantErr: []string{"MANI_TEST_NOWHERE", "not set", "line 7", "Secret"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withSecrets(t, map[string]string{
+				"MANI_TEST_ONLY_SECRET":  "from-secret",
+				"MANI_TEST_SHARED":       "from-secret",
+				"MANI_TEST_SHARED_EMPTY": "from-secret",
+			})
+			got, err := expandEnvString(tc.in, 7)
+
+			if len(tc.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("expandEnvString(%q) = %q, want an error", tc.in, got)
+				}
+				for _, want := range tc.wantErr {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not mention %q", err, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expandEnvString(%q): %v", tc.in, err)
+			}
+			if got != tc.want {
+				t.Errorf("expandEnvString(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// The environment is consulted first: when it has the variable, the Secrets
+// are never asked.
+func TestExpandEnvString_EnvDoesNotConsultSecrets(t *testing.T) {
+	t.Setenv("MANI_TEST_SHARED", "from-env")
+	calls := withSecrets(t, map[string]string{"MANI_TEST_SHARED": "from-secret"})
+
+	if _, err := expandEnvString("${MANI_TEST_SHARED}", 1); err != nil {
+		t.Fatalf("expandEnvString: %v", err)
+	}
+	if *calls != 0 {
+		t.Errorf("LookupSecret called %d times, want 0 when the env var is set", *calls)
+	}
+}
+
+// No Secrets configured: an absent variable is an error, as before.
+func TestExpandEnvString_NilLookupSecret(t *testing.T) {
+	prev := LookupSecret
+	t.Cleanup(func() { LookupSecret = prev })
+	LookupSecret = nil
+
+	_, err := expandEnvString("${MANI_TEST_NOWHERE}", 3)
+	if err == nil {
+		t.Fatal("expected an error for a variable absent from env with no Secrets")
+	}
+	for _, want := range []string{"MANI_TEST_NOWHERE", "not set", "line 3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+func TestCheck_ExpandsSecret(t *testing.T) {
+	withSecrets(t, map[string]string{"MANI_TEST_SECRET_MODEL": "qwen3.5:9b"})
+
+	spec, ps := Check([]byte(`
+identity:
+  provider: ollama
+  model: ${MANI_TEST_SECRET_MODEL}
+`), t.TempDir())
+	for _, p := range ps {
+		if strings.Contains(p.Message, "MANI_TEST_SECRET_MODEL") {
+			t.Fatalf("Check reported %v, want the secret to resolve the variable", p)
+		}
+	}
+	if spec.Identity.Model != "qwen3.5:9b" {
+		t.Errorf("identity.model = %q, want the secret value", spec.Identity.Model)
+	}
+}
+
 func TestLoadManifest_UndefinedEnvIsAnError(t *testing.T) {
 	_, err := Load(writeManifest(t, `
 identity:

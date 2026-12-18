@@ -531,12 +531,20 @@ func expandEnvNodes(n *yaml.Node) error {
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
+// LookupSecret resolves a ${VAR} that the environment does not define, from
+// the Secrets of auth.json. The environment always wins. nil means there are
+// no Secrets. manifest does not import config: cmd/mani sets it at startup.
+var LookupSecret func(name string) (string, bool)
+
 func expandEnvString(s string, line int) (string, error) {
 	var missing []string
 
 	out := envRef.ReplaceAllStringFunc(s, func(m string) string {
 		name := envRef.FindStringSubmatch(m)[1]
 		val, ok := os.LookupEnv(name)
+		if !ok && LookupSecret != nil {
+			val, ok = LookupSecret(name)
+		}
 		if !ok {
 			missing = append(missing, name)
 			return m
@@ -545,7 +553,7 @@ func expandEnvString(s string, line int) (string, error) {
 	})
 
 	if len(missing) > 0 {
-		return "", fmt.Errorf("line %d: environment variable %s is not set", line, strings.Join(missing, ", "))
+		return "", fmt.Errorf("line %d: environment variable %s is not set and no Secret has that name", line, strings.Join(missing, ", "))
 	}
 	return out, nil
 }
