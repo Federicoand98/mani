@@ -30,7 +30,7 @@ type ServerSpec struct {
 	URL     string
 	Headers map[string]string // sent on every HTTP request (url only)
 	Tools   []string          // empty = every tool of the server
-	Risk    core.RiskLevel
+	Risk    core.RiskLevel    // used as given: the zero value is RiskNone
 }
 
 type Session struct {
@@ -230,10 +230,7 @@ func Connect(ctx context.Context, spec ServerSpec) (*Session, error) {
 	}
 
 	s := &Session{sess: sess, client: client, spec: spec, transport: transport}
-	risk := spec.Risk
-	if risk == core.RiskNone { // zero value = non impostato → default prudente
-		risk = core.RiskExecute
-	}
+	risk := spec.Risk // as given: the caller picks the default (app.mcpRisk)
 
 	var tools []tool.Tool
 	seen := map[string]bool{}

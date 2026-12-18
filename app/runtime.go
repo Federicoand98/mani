@@ -43,6 +43,7 @@ type Runtime struct {
 	declaredWindow  int
 	toolOutputLimit int // bytes a tool result may keep, 0 = no limit; subagents inherit it
 	mcpSessions     []*mcp.Session
+	toolFrom        map[string]string // tool name -> who defined it, for duplicate errors (see addTool)
 	subagents       map[string]manifest.SubagentSpec
 	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
 	journal         journal.Journal
@@ -88,6 +89,21 @@ func (r *Runtime) WithTool(t tool.Tool) *Runtime {
 	return r
 }
 
+// addTool registers t like WithTool, but refuses a name some other source
+// (from) already registered through addTool: the agent would keep only the
+// last executor while the model sees both definitions.
+func (r *Runtime) addTool(t tool.Tool, from string) error {
+	if prev, ok := r.toolFrom[t.Name()]; ok {
+		return fmt.Errorf("tool %q is defined by both %s and %s", t.Name(), prev, from)
+	}
+	if r.toolFrom == nil {
+		r.toolFrom = map[string]string{}
+	}
+	r.toolFrom[t.Name()] = from
+	r.WithTool(t)
+	return nil
+}
+
 func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 	sess, err := mcp.Connect(ctx, spec)
 	if err != nil {
@@ -95,8 +111,11 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 	}
 	r.mcpSessions = append(r.mcpSessions, sess)
 
+	from := fmt.Sprintf("mcp server %q", spec.Name)
 	for _, t := range sess.Tools() {
-		r.WithTool(t)
+		if err := r.addTool(t, from); err != nil {
+			return err
+		}
 	}
 
 	slog.Info("[mcp] server connected", "name", spec.Name, "transport", sess.Transport(), "tools", len(sess.Tools()))

@@ -21,6 +21,7 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/tool"
 )
 
@@ -560,5 +561,18 @@ func TestNoReconnectAfterClose(t *testing.T) {
 	}
 	if n := h.inits.Load(); n != 1 {
 		t.Errorf("initialize sent %d times, want 1 (no reconnect after Close)", n)
+	}
+}
+
+// The risk is used as given: the default per transport is the caller's (app.mcpRisk),
+// so a declared risk: none must not turn into execute here.
+func TestRiskUsedAsGiven(t *testing.T) {
+	ts := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return newFakeServer("a") }, nil))
+	t.Cleanup(ts.Close)
+	for _, want := range []core.RiskLevel{core.RiskNone, core.RiskNetwork, core.RiskExecute} {
+		sess := connect(t, ServerSpec{Name: "s", URL: ts.URL, Risk: want})
+		if got := sess.Tools()[0].RiskLevel(); got != want {
+			t.Errorf("risk %v, want %v", got, want)
+		}
 	}
 }

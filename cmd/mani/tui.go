@@ -8,6 +8,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/config"
+	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/session"
 	"github.com/Federicoand98/mani/tool/bash"
 	"github.com/Federicoand98/mani/tool/fetch"
@@ -60,7 +61,7 @@ func runTUI(ctx context.Context, cfg config.Config) error {
 	app.RegisterTracing(runtime)
 	app.RegisterToolOutputTruncation(runtime, app.DefaultToolOutputLimit)
 
-	_ = runtime.AddMCPServer(ctx, mcp.ServerSpec{Name: "deepwiki", URL: "https://mcp.deepwiki.com/sse"})
+	_ = runtime.AddMCPServer(ctx, mcp.ServerSpec{Name: "deepwiki", URL: "https://mcp.deepwiki.com/sse", Risk: core.RiskNetwork})
 
 	return tui.Run(runtime)
 }

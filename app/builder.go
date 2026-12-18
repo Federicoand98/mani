@@ -26,7 +26,7 @@ type daemonOptions struct {
 }
 
 // Build builds a new Runtime from the given manifest.Spec.
-func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
+func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 	base, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("build: config: %w", err)
@@ -40,6 +40,11 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	}
 
 	rt := NewFromConfig(cfg)
+	defer func() {
+		if err != nil {
+			rt.Close() // MCP sessions already connected
+		}
+	}()
 
 	if err := rt.ClientErr(); err != nil {
 		return nil, fmt.Errorf("[builder]: identity.provider %q: %w", spec.Identity.Provider, err)
@@ -71,7 +76,7 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		toolTimeout = d
 	}
 
-	for _, ref := range spec.Capabilities.Tools {
+	for i, ref := range spec.Capabilities.Tools {
 		t, err := buildToolRef(ref, deps)
 		if err != nil {
 			return nil, fmt.Errorf("build: tool %q: %w", ref.Name, err)
@@ -79,7 +84,9 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		if toolTimeout > 0 {
 			t = withToolTimeout(t, toolTimeout)
 		}
-		rt.WithTool(t)
+		if err := rt.addTool(t, fmt.Sprintf("capabilities.tools[%d]", i)); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
 	}
 
 	// 2. policy
@@ -93,9 +100,12 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 			Description: "Return the final result according to the schema. Use this tool once, only at the end.",
 			InputSchema: spec.Output.Schema,
 		}
-		rt.WithTool(tool.New(schema, core.RiskNone, func(context.Context, map[string]any) (string, error) {
+		respond := tool.New(schema, core.RiskNone, func(context.Context, map[string]any) (string, error) {
 			return "", nil
-		}))
+		})
+		if err := rt.addTool(respond, "output.schema"); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
 		rt.agent.SetFinalTool("respond")
 		sysPrompt += "\n\nThis agent has an output schema: finish ALWAYS using the `respond` tool with an object matching the schema. Do not respond with plain text."
 	}
@@ -166,12 +176,26 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	for _, m := range spec.Capabilities.MCP {
 		if err := rt.AddMCPServer(ctx, mcp.ServerSpec{
 			Name: m.Name, Command: m.Command, Args: m.Args, URL: m.URL,
+			Headers: m.Headers, Tools: m.Tools, Risk: mcpRisk(m),
 		}); err != nil {
 			return nil, fmt.Errorf("build: mcp %q: %w", m.Name, err)
 		}
 	}
 
 	return rt, nil
+}
+
+// mcpRisk is the risk of every tool of an MCP server: the declared one, else
+// network for a remote server and execute for a local process (M7-6).
+func mcpRisk(m manifest.MCPSpec) core.RiskLevel {
+	switch {
+	case m.Risk != "":
+		return m.Risk.Core()
+	case m.URL != "":
+		return core.RiskNetwork
+	default:
+		return core.RiskExecute
+	}
 }
 
 func AllowInsecureWebhook() DaemonOption {
