@@ -5,6 +5,7 @@
 	import { getKeep, KEEP_MAX, KEEP_MIN, setKeep } from '#lib/prefs.ts';
 	import { api } from '#lib/api/client.ts';
 	import { toast, pageTitle } from '#lib/state.svelte.ts';
+	import SecretsSettings from '#lib/components/SecretsSettings.svelte';
 
 	const t = m.settings;
 	let theme = $state<Theme>('system');
@@ -78,6 +79,8 @@
 		<p class="help" class:error={!keepValid} id="keep-help">{t.keepHelp(KEEP_MIN, KEEP_MAX)}</p>
 	</div>
 </section>
+
+<SecretsSettings />
 
 <style>
 	.toggle {
