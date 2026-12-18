@@ -171,6 +171,16 @@ at start, so a renamed tool cannot silently disappear.
 The tools of a hosted server have the `network` risk level, so `policy.network` applies: with an
 allowlist, the server's host must be on it or `mani validate` fails.
 
+### A hosted server that wants OAuth
+
+Some hosted servers want a sign-in instead of a fixed token: they answer 401 and point to their
+auth server. Leave `headers:` without `Authorization` and sign in once from the console; the token
+lands in `auth.json` under `mcp`, keyed by the server's `url`, and mani renews it on its own. An
+unattended run never opens a browser: when the token is gone, or the auth server refuses to renew
+it, the agent stops at start with `needs sign-in` until someone signs in again. See
+[`capabilities.mcp`](../../reference/manifest/#capabilitiesmcp) for the file and for auth servers
+without dynamic registration.
+
 ### What you should see
 
 - `mani validate` rejects a `url` host missing from `policy.network.allow`, `headers` on a
@@ -181,6 +191,7 @@ allowlist, the server's host must be on it or `mani validate` fails.
 - A server that does not answer stops the agent with the error, rather than running it without
   those tools. Under `mani web` a trigger daemon that cannot start retries with the queue backoff,
   and Schedules shows why.
+- A server that wants a sign-in you have not done stops the agent at start with `needs sign-in`.
 
 ## What you should see
 

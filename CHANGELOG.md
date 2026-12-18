@@ -15,6 +15,26 @@ library.
 
 ### Added
 
+- **Hosted MCP servers.** A `capabilities.mcp` entry with `url` speaks Streamable HTTP, falling
+  back to HTTP+SSE when the server answers 400, 404 or 405; the log (`--verbose`) says which transport was used.
+  `headers:` sends a map of headers (values may use `${VAR}`) to the server's host only; `tools:`
+  registers only the listed tools, and a name the server lacks stops the agent at start; `risk:`
+  sets the risk level of the server's tools. A forgotten session or a refused connection before the
+  call is sent reconnects once and repeats the call; an error after the call was sent is never
+  repeated. A `structuredContent` result reaches the model as JSON when the tool returns no text.
+- **OAuth for hosted MCP servers.** A server that answers 401 uses the `oauth` Credential in
+  `auth.json` under `mcp`, keyed by its `url`; mani renews an expired token with the refresh token
+  and saves it. The client comes from Dynamic Client Registration, or from a client registered by
+  hand and saved under the same key. A run never opens a browser: with no token, or a refresh the
+  auth server refuses, the agent stops at start with `needs sign-in`, and `GET /api/agents` and `GET /api/schedules` say so in `needsSignIn`.
+- **Secrets.** `${VAR}` in a manifest looks in the environment first, then in the `secrets` map of
+  `auth.json`, so an agent started from `mani web` finds a token no shell exported.
+- **`capabilities.mcp` is validated,** each problem with its line: `name` required and unique,
+  exactly one of `command` and `url`, `url` http(s), `headers` only with `url`, `args` only with
+  `command`, `risk` in the enum, no empty name in `tools`.
+- **A trigger daemon that cannot start retries with the queue backoff** (`run.scheduler.retry.backoff`,
+  doubling, capped) instead of every two seconds; Schedules keeps the error meanwhile.
+
 - **Double-click `mani.exe` on Windows.** Launched from Explorer, with no arguments, mani opens
   `mani web` on the folder it sits in instead of the TUI; an error keeps the window open until
   Enter. From a terminal, `mani` is still the TUI.
@@ -220,6 +240,14 @@ library.
   page; removing one deletes it from `config.json`.
 
 ### Changed
+
+- **Breaking: hosted MCP servers are network tools.** The tools of a server with `url` default to
+  the `network` risk level (they were `execute`). With a `policy.network.allow` list, the server's
+  host must be on it: a manifest that worked before without it now fails `mani validate`. A server
+  with `command` keeps `execute`. For library users, `mcp.Connect` uses `ServerSpec.Risk` as given:
+  a zero value is `none`, no longer `execute`.
+- **Two tools with the same name stop the agent at start,** naming both sources (MCP servers,
+  built-ins, subprocess tools). Before, the last one silently won.
 
 - **Subagents follow the parent's governance.** A delegated agent runs under the same
   `policy.tools`, `policy.rules`, `redact`, `network` and budget as its parent; before, it asked for

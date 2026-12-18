@@ -56,9 +56,11 @@ the `context`. _Avoid_: Log (that's the medium), Span (this is not OpenTelemetry
 
 **MCP**:
 Model Context Protocol: a standard for exposing tools as external processes/servers. mani is an
-**MCP client** (`tool/mcp`): it connects to a server (stdio or HTTP/SSE) through the official
-SDK, lists its tools and adapts them to `tool.Tool`. It makes tools writable in any language.
-It is a tool-source adapter, like `tool/fs`. _Avoid_: Plugin, Extension.
+**MCP client** (`tool/mcp`): it connects to a server through the official SDK, lists its tools
+and adapts them to `tool.Tool`. A server is **local** (`command`, over stdio) or **remote**
+(`url`, over Streamable HTTP, falling back to the deprecated HTTP+SSE). A remote server's tools
+carry the `network` Risk Level: what they receive leaves the machine. It makes tools writable in
+any language. It is a tool-source adapter, like `tool/fs`. _Avoid_: Plugin, Extension.
 
 **Trigger**:
 A source of events (`every` at an interval, `daily` at a wall-clock time, `webhook` over HTTP)
@@ -102,8 +104,8 @@ A capability the Agent can invoke (read a file, run bash). It declares a name, a
 `Risk Level`. Defined in package `tool`, consumed by the adapters.
 
 **Risk Level**:
-The danger a Tool declares about itself: `none`, `write`, `execute`. Determines whether a
-permission is required before execution. Lives in `core`.
+The danger a Tool declares about itself: `none`, `write`, `execute`, `network` (it sends data
+outside the machine). Determines whether a permission is required before execution. Lives in `core`.
 _Avoid_: Danger, Severity, Permission level.
 
 **Hook**:
@@ -219,11 +221,19 @@ OpenAI's Wire Format with different endpoints and auth.
 _Avoid_: Protocol, API style.
 
 **Credential**:
-The secret used to authenticate against a Provider: an API key (type `api`) or an OAuth token
-with refresh and expiry (type `oauth`, e.g. Copilot). It lives **only** in `auth.json`
+The secret used to authenticate against a Provider or a remote MCP server: an API key (type
+`api`) or an OAuth token with refresh and expiry (type `oauth`, e.g. Copilot, or a remote MCP
+server's sign-in). An MCP server's Credential belongs to its URL, shared by every agent using it. It lives **only** in `auth.json`
 (`$XDG_DATA_HOME/mani/auth.json`, mode 0600), never in `config.json`. Managed in package
 `config/`; `auth.json` is authoritative.
-_Avoid_: Secret, Token, Key (those are specific cases).
+_Avoid_: Token, Key (those are specific cases).
+
+**Secret**:
+A named value kept in `auth.json` that a `${VAR}` reference in a manifest resolves to when the
+environment does not define that name; the environment always wins. It is how a value that must
+not be committed (a token in an MCP server's headers) reaches an agent started from the console,
+where no environment is set. Not a Credential: mani does not know what it authenticates.
+_Avoid_: Variable, Vault, Env.
 
 **Command**:
 A slash command of the TUI (`/model`, `/clear`, `/login`, …): it parses its arguments, acts on

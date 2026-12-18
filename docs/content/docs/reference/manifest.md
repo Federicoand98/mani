@@ -145,6 +145,29 @@ mani connects again once and repeats the call. An error after the call was sent,
 cut response, is never repeated: the model gets it as the tool's error, since the server may
 already have acted.
 
+A hosted server that answers 401 and asks for OAuth uses the `oauth` Credential kept in `auth.json`
+under `mcp`, keyed by the `url` exactly as the manifest writes it, so every agent naming that `url`
+shares one sign-in. mani renews an expired access token with the refresh token and saves the new
+pair. A run never opens a browser: with no token, or a refresh the auth server refuses, the agent
+stops at start with a `needs sign-in` error. A token that expires during a run and cannot be
+renewed is a tool error the model sees; the run goes on. Sign-in is done from the console only. A server whose
+`headers:` set `Authorization` keeps mani's OAuth out, and the HTTP+SSE fallback has none.
+
+```json
+{
+  "mcp": {
+    "https://mcp.example.com/mcp": {
+      "type": "oauth", "access": "...", "refresh": "...", "expires_at": "...",
+      "client_id": "...", "token_url": "https://auth.example.com/token"
+    }
+  }
+}
+```
+
+The client comes from Dynamic Client Registration when the auth server offers it, at every
+sign-in. When it does not, the console asks for the `client_id` (and the `client_secret`, if the
+auth server gave one) of a client you registered there, and saves them under the same key.
+
 ### Built-in tools
 
 | Tool | Risk | What it does |
