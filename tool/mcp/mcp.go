@@ -188,9 +188,11 @@ func connectURL(ctx context.Context, client *mcpsdk.Client, spec ServerSpec) (*m
 		return nil, "", err
 	}
 	ht := &headerTransport{host: u.Host, headers: spec.Headers}
-	sess, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint: spec.URL, HTTPClient: &http.Client{Transport: ht},
-	}, nil)
+	st := &mcpsdk.StreamableClientTransport{Endpoint: spec.URL, HTTPClient: &http.Client{Transport: ht}}
+	if !hasAuthorization(spec.Headers) {
+		st.OAuthHandler = &oauthHandler{url: spec.URL}
+	}
+	sess, err := client.Connect(ctx, st, nil)
 	if err == nil {
 		return sess, "streamable", nil
 	}

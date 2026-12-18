@@ -20,9 +20,13 @@ const (
 type Credential struct {
 	Type      CredentialType `json:"type"`
 	Key       string         `json:"key,omitempty"`        // api key
-	Refresh   string         `json:"refresh,omitempty"`    // github oauth refresh token (lungo)
-	Access    string         `json:"access,omitempty"`     // copilot token (corto 30 min)
-	ExpiresAt time.Time      `json:"expires_at,omitempty"` // scandenza access token
+	Refresh   string         `json:"refresh,omitempty"`    // oauth refresh token (long-lived)
+	Access    string         `json:"access,omitempty"`     // oauth access token (short-lived)
+	ExpiresAt time.Time      `json:"expires_at,omitempty"` // access token expiry
+	// OAuth client of a remote MCP server, needed to refresh the token.
+	ClientID     string `json:"client_id,omitempty"`
+	ClientSecret string `json:"client_secret,omitempty"`
+	TokenURL     string `json:"token_url,omitempty"`
 }
 
 type Auth struct {
@@ -30,6 +34,8 @@ type Auth struct {
 	// Secrets are the named values a manifest ${VAR} falls back to when the
 	// environment does not define the name.
 	Secrets map[string]string `json:"secrets,omitempty"`
+	// MCP holds the oauth Credential of each remote MCP server, keyed by its url.
+	MCP map[string]Credential `json:"mcp,omitempty"`
 }
 
 func AuthPath() string {
