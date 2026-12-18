@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,6 +46,7 @@ type Runtime struct {
 	toolOutputLimit int // bytes a tool result may keep, 0 = no limit; subagents inherit it
 	mcpSessions     []*mcp.Session
 	toolFrom        map[string]string // tool name -> who defined it, for duplicate errors (see addTool)
+	toolHost        map[string]string // tool name -> host of its MCP server's url, for policy.network
 	subagents       map[string]manifest.SubagentSpec
 	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
 	journal         journal.Journal
@@ -112,9 +115,19 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 	r.mcpSessions = append(r.mcpSessions, sess)
 
 	from := fmt.Sprintf("mcp server %q", spec.Name)
+	host := ""
+	if u, err := url.Parse(spec.URL); err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
 	for _, t := range sess.Tools() {
 		if err := r.addTool(t, from); err != nil {
 			return err
+		}
+		if host != "" {
+			if r.toolHost == nil {
+				r.toolHost = map[string]string{}
+			}
+			r.toolHost[t.Name()] = host
 		}
 	}
 

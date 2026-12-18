@@ -40,6 +40,9 @@ of a run. In a batch or a flow, a record is the JSON object that travels between
 **Provenance** — the `run` object attached to a result: run id, source, provider, model, manifest,
 timestamps and tokens. Always present in batch and flow records, and in `mani run --provenance`.
 
+**Secret** — a named value in `auth.json` that a `${VAR}` in a manifest falls back to when the
+environment does not define that name. The environment always wins.
+
 **Source** — where a run came from: `cli`, `tui`, `server`, `mcp`, `batch`, `flow`, or
 `trigger:<name>`.
 

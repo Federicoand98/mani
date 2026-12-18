@@ -85,17 +85,22 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 			return nil
 		}
 
-		raw, _ := input["url"].(string)
-		if raw == "" {
-			return fmt.Errorf("[network policy]: tool %q has risk 'network' but no 'url' input to check", toolName)
-		}
+		// A hosted MCP server's tools reach only that server: check its host,
+		// whatever the input (it rarely has a url).
+		host, ok := rt.toolHost[toolName]
+		if !ok {
+			raw, _ := input["url"].(string)
+			if raw == "" {
+				return fmt.Errorf("[network policy]: tool %q has risk 'network' but no 'url' input to check", toolName)
+			}
 
-		u, err := url.Parse(raw)
-		if err != nil {
-			return fmt.Errorf("[network policy]: invalid url %q: %w", raw, err)
-		}
+			u, err := url.Parse(raw)
+			if err != nil {
+				return fmt.Errorf("[network policy]: invalid url %q: %w", raw, err)
+			}
 
-		host := strings.ToLower(u.Hostname())
+			host = strings.ToLower(u.Hostname())
+		}
 
 		for _, p := range spec.Deny {
 			if manifest.MatchHost(p, host) {

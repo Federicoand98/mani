@@ -13,6 +13,7 @@ import (
 
 	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/manifest"
+	"github.com/Federicoand98/mani/tool/mcp"
 )
 
 // fakeMCP serves an MCP server over Streamable HTTP whose tools are names; when
@@ -162,5 +163,44 @@ func wantErr(t *testing.T, err error, parts ...string) {
 		if !strings.Contains(err.Error(), p) {
 			t.Errorf("error %q does not name %s", err, p)
 		}
+	}
+}
+
+// A hosted MCP server's tools take no url input: policy.network checks the
+// server's own host instead of refusing every call (M7-6).
+func TestNetworkPolicy_MCPToolsUseTheServerHost(t *testing.T) {
+	cases := []struct {
+		name    string
+		network manifest.NetworkSpec
+		wantErr string // "" = the call runs
+	}{
+		{"host allowed", manifest.NetworkSpec{Allow: []string{"127.0.0.1"}}, ""},
+		{"host not in allow", manifest.NetworkSpec{Allow: []string{"example.com"}}, `host "127.0.0.1" is not in policy.network.allow`},
+		{"host denied", manifest.NetworkSpec{Deny: []string{"127.0.0.1"}}, `host "127.0.0.1" is denied`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			url := fakeMCP(t, "", "a")
+			client := core.NewMock(core.RespToolCall("1", "a", map[string]any{}), core.RespText("done"))
+			rt := testRuntime(t, client)
+			t.Cleanup(rt.Close)
+			if err := rt.AddMCPServer(context.Background(), mcp.ServerSpec{Name: "remote", URL: url, Risk: core.RiskNetwork}); err != nil {
+				t.Fatalf("AddMCPServer: %v", err)
+			}
+			RegisterNetworkPolicy(rt, tc.network)
+			drain(rt.Execute(context.Background(), "go"))
+
+			if len(client.Sent) < 2 {
+				t.Fatalf("model called %d times, want 2", len(client.Sent))
+			}
+			msgs := client.Sent[1]
+			res, ok := msgs[len(msgs)-1].Content[0].(core.ToolResultBlock)
+			if !ok {
+				t.Fatalf("last message is not a tool result: %+v", msgs[len(msgs)-1])
+			}
+			if res.IsError != (tc.wantErr != "") || !strings.Contains(res.Content, tc.wantErr) {
+				t.Errorf("result = %q (error %v), want error %q", res.Content, res.IsError, tc.wantErr)
+			}
+		})
 	}
 }

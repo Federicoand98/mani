@@ -126,18 +126,61 @@ The difference is what each one does. An `enum` constrains the answer; a tool ad
 
 ## MCP servers
 
-The other way to add tools is to point the manifest at an MCP server, over HTTP or stdio:
+The other way to add tools is to point the manifest at an MCP server, hosted or local:
 
 ```yaml
 capabilities:
   mcp:
-    - { name: deepwiki, url: https://mcp.deepwiki.com/sse }
+    - { name: deepwiki, url: https://mcp.deepwiki.com/mcp }
     - { name: local, command: ./mcp-server, args: ["--stdio"] }
 ```
 
-Its tools appear to the agent under the server's name and are governed like any other tool.
-Reach for a subprocess tool when you own the code and it is small; reach for MCP when the tool
-already exists as a server.
+The server's tools reach the agent under the names the server gives them, and are governed like
+any other tool. Reach for a subprocess tool when you own the code and it is small; reach for MCP
+when the tool already exists as a server.
+
+### A hosted server that wants a token
+
+Most hosted servers want a header. Write the token as a `${VAR}`, never in the file:
+
+```yaml
+capabilities:
+  mcp:
+    - name: tracker
+      url: https://mcp.example.com/mcp
+      headers:
+        Authorization: "Bearer ${TRACKER_TOKEN}"
+      tools: [search_issues, get_issue]
+policy:
+  network:
+    allow: ["mcp.example.com"]
+```
+
+`${TRACKER_TOKEN}` comes from the environment when you run from a shell. An agent started by
+`mani web` has no shell to inherit from, so keep the value as a Secret in `auth.json`, which
+`${VAR}` reads when the environment does not define the name:
+
+```json
+{ "secrets": { "TRACKER_TOKEN": "..." } }
+```
+
+`tools:` keeps the agent to the tools it needs: a server with forty tools fills the model's
+context and widens what a confused model can do. A name the server does not have stops the agent
+at start, so a renamed tool cannot silently disappear.
+
+The tools of a hosted server have the `network` risk level, so `policy.network` applies: with an
+allowlist, the server's host must be on it or `mani validate` fails.
+
+### What you should see
+
+- `mani validate` rejects a `url` host missing from `policy.network.allow`, `headers` on a
+  `command` server, and `risk: none` on a `url` server, each with its line.
+- At start the log (`--verbose` on `mani run` and `mani web`; always on `mani serve`) says
+  `[mcp] server connected` with the transport it used: `streamable`, `sse`
+  (an older server) or `stdio`.
+- A server that does not answer stops the agent with the error, rather than running it without
+  those tools. Under `mani web` a trigger daemon that cannot start retries with the queue backoff,
+  and Schedules shows why.
 
 ## What you should see
 

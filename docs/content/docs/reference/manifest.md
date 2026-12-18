@@ -72,7 +72,7 @@ capabilities:
   workspace: .                   # default: the working directory
   tools: [read, edit, write, delete, glob, grep, bash, fetch, planning, delegate]
   mcp:
-    - { name: deepwiki, url: https://mcp.deepwiki.com/sse }       # over HTTP
+    - { name: deepwiki, url: https://mcp.deepwiki.com/mcp }       # over HTTP
     - { name: local, command: ./mcp-server, args: ["--stdio"] }   # over stdio
   subagents:
     - name: researcher
@@ -108,6 +108,42 @@ mani writes the tool input as JSON on the process's stdin and reads the result f
 language will do. A non-zero exit turns stderr into the error the model sees, and `env` values can
 reference environment variables. Worked examples are in
 [`_examples/tools/`](https://github.com/Federicoand98/mani/tree/master/_examples/tools).
+
+### `capabilities.mcp`
+
+```yaml
+capabilities:
+  mcp:
+    - name: tracker                      # required, unique among the servers
+      url: https://mcp.example.com/mcp
+      headers:                           # url only; values may use ${VAR}
+        Authorization: "Bearer ${TRACKER_TOKEN}"
+      tools: [search_issues, get_issue]  # optional: only these; default every tool
+      risk: network                      # url: network (default) or execute
+    - name: local
+      command: ./mcp-server              # command and url: exactly one
+      args: ["--stdio"]                  # command only
+      risk: write                        # command: execute (default), none, write or network
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | Names the server in errors and logs. The tools keep the names the server gives them. |
+| `url` | A hosted server. mani speaks Streamable HTTP and, if the first request answers 400, 404 or 405, falls back to the older HTTP+SSE transport with the same headers. |
+| `command`, `args` | A local server started as a process, spoken to over stdio. |
+| `headers` | Sent with every request to the server's host, never to another host after a redirect. |
+| `tools` | Registers only the listed tools. A listed name the server does not have stops the agent at start. |
+| `risk` | The risk level of every tool of the server. A server with `url` reaches the network, so it refuses `none` and `write`. |
+
+Two tools with the same name, between servers or with a built-in or a subprocess tool, stop the
+agent at start, and the error names both. A server that cannot be reached at start stops the agent
+too: a run never goes ahead with fewer tools than the manifest declares. If `policy.network.allow`
+is set, the host of every `url` must match it, and `mani validate` reports the line otherwise.
+
+When a hosted server forgets the session (404) or refuses the connection before the call is sent,
+mani connects again once and repeats the call. An error after the call was sent, a timeout or a
+cut response, is never repeated: the model gets it as the tool's error, since the server may
+already have acted.
 
 ### Built-in tools
 
@@ -292,9 +328,12 @@ how you find out that a nightly run kept trying something you had blocked.
 
 `none`, `network`, `write`, `execute`. Only `none` runs in parallel and ungated. Reaching the
 network is its own level because a read-only GET can carry out whatever the agent has just read.
-Network tools are further confined by `policy.network`, and refuse private, loopback and
+The tools of an MCP server take the server's `risk`: `network` by default with `url`,
+`execute` with `command`.
+Network tools are further confined by `policy.network`: `fetch` checks the host of its `url`,
+an MCP server's tools the host of the server. `fetch` also refuses private, loopback and
 link-local addresses at dial time, so an allowed name that resolves to `127.0.0.1` cannot reach
-the agent's own server.
+the agent's own server; an MCP server's `url` is trusted as written, since it is in the manifest.
 
 ## `limits`
 
@@ -385,6 +424,16 @@ The rules are narrow on purpose:
 - An undefined variable is an error, not an empty string. A blank token would silently mean
   "authentication disabled".
 - Not expanded inside `!include`d files.
+
+A name the environment does not define is looked up among the Secrets in `auth.json` (mode
+`0600`), so an agent started from `mani web`, where no shell exports your tokens, still finds
+them. The environment always wins, even when it holds an empty value:
+
+```json
+{
+  "secrets": { "TRACKER_TOKEN": "..." }
+}
+```
 
 `mani validate` resolves them, so a missing variable fails in CI instead of at three in the
 morning.
