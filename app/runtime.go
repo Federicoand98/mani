@@ -99,7 +99,7 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 		r.WithTool(t)
 	}
 
-	slog.Info("[mcp] server connected", "name", spec.Name, "tools", len(sess.Tools()))
+	slog.Info("[mcp] server connected", "name", spec.Name, "transport", sess.Transport(), "tools", len(sess.Tools()))
 	return nil
 }
 
