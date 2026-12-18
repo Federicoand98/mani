@@ -32,6 +32,7 @@ type Server struct {
 	chats   *chats
 	agents  agentRuntimes
 	daemons *daemonHost
+	signIns signIns
 
 	folderMu   sync.Mutex
 	pickFolder func(context.Context, string) (string, bool, error)
@@ -79,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	s.api(mux, "DELETE /api/agents/file/{path...}", s.handleDeleteAgent)
 	s.api(mux, "POST /api/agents/check", s.handleCheckAgent)
 	s.api(mux, "POST /api/mcp/test", s.handleTestMCP)
+	s.api(mux, "POST /api/mcp/connect", s.handleConnectMCP)
+	s.api(mux, "GET /api/mcp/connect/{id}", s.handleConnectStatus)
 	s.api(mux, "GET /api/secrets", s.handleListSecrets)
 	s.api(mux, "PUT /api/secrets/{name}", s.handlePutSecret)
 	s.api(mux, "DELETE /api/secrets/{name}", s.handleDeleteSecret)
@@ -99,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	s.api(mux, "/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint: "+r.Method+" "+r.URL.Path)
 	})
+	// Not behind s.api: the auth server's redirect carries no session cookie.
+	mux.HandleFunc("GET /oauth/callback", s.handleOAuthCallback)
 	mux.HandleFunc("/", s.handleStatic)
 
 	return hostCheck(securityHeaders(mux))

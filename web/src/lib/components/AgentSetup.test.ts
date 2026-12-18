@@ -666,3 +666,97 @@ it('keeps a header while its value is cleared to type a new one (M7-12)', () => 
 	type(value(), 'Bearer new');
 	expect(ed.str(['capabilities', 'mcp', 0, 'headers', 'Authorization'])).toBe('Bearer new');
 });
+
+// M7 5.1 - Connect on a remote server that needs sign-in (M7-10, M7-11).
+const signIn = { ok: false, needsSignIn: true, tools: [], error: 'needs sign-in' };
+
+function connectButton() {
+	return [...entry().querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'Connect');
+}
+
+function labelled(name: string) {
+	const found = [...entry().querySelectorAll<HTMLInputElement>('input')]
+		.find((item) => item.getAttribute('aria-label') === name || item.labels?.[0]?.textContent?.trim() === name);
+	if (!found) throw new Error(`Missing input ${name}`);
+	return found;
+}
+
+it('offers Connect only when the connection test says the server needs sign-in', async () => {
+	const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValueOnce({ ok: false, tools: [], error: 'connection refused' });
+	openMcp(remoteDocs);
+	click('Test connection', entry());
+	await settle(() => expect(entry().querySelector('[role="alert"]')?.textContent).toContain('connection refused'));
+	expect(connectButton()).toBeUndefined();
+	test.mockResolvedValueOnce(signIn);
+	click('Test connection', entry());
+	await settle(() => expect(connectButton()).toBeDefined());
+});
+
+it('asks for a manual client when the auth server has no registration and sends it (M7-10)', async () => {
+	vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(signIn);
+	const connect = vi.spyOn(agentsApi, 'connectMcp').mockResolvedValueOnce({ needsClient: true })
+		.mockResolvedValueOnce({ id: 'c1', authUrl: 'http://127.0.0.1:9/authorize?state=c1', needsClient: false });
+	vi.spyOn(agentsApi, 'connectStatus').mockResolvedValue({ state: 'pending' });
+	vi.spyOn(window, 'open').mockReturnValue(null);
+	const ed = openMcp(remoteDocs);
+	const text = ed.text;
+	click('Test connection', entry());
+	await settle(() => expect(connectButton()).toBeDefined());
+	connectButton()!.click();
+	flushSync();
+	expect(connect).toHaveBeenCalledWith({ text, path: 'helper.yaml', server: 'docs' });
+	await settle(() => labelled('Client ID'));
+	type(labelled('Client ID'), 'manual-id');
+	type(labelled('Client secret'), 'manual-secret');
+	const submit = entry().querySelector<HTMLButtonElement>('button[type="submit"]');
+	expect(submit).not.toBeNull();
+	submit!.click();
+	flushSync();
+	await settle(() => expect(connect).toHaveBeenCalledTimes(2));
+	expect(connect).toHaveBeenLastCalledWith({ text, path: 'helper.yaml', server: 'docs', clientId: 'manual-id', clientSecret: 'manual-secret' });
+});
+
+it('opens the sign-in page, polls the sign-in every second and tests again when done (M7-11)', async () => {
+	vi.useFakeTimers();
+	try {
+		const authUrl = 'http://127.0.0.1:9/authorize?state=c1';
+		const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValueOnce(signIn).mockResolvedValue(mcpTools);
+		vi.spyOn(agentsApi, 'connectMcp').mockResolvedValue({ id: 'c1', authUrl, needsClient: false });
+		const status = vi.spyOn(agentsApi, 'connectStatus').mockResolvedValueOnce({ state: 'pending' }).mockResolvedValue({ state: 'done' });
+		const open = vi.spyOn(window, 'open').mockReturnValue(null);
+		openMcp(remoteDocs);
+		click('Test connection', entry());
+		await settle(() => expect(connectButton()).toBeDefined());
+		connectButton()!.click();
+		flushSync();
+		await settle(() => expect(open).toHaveBeenCalledWith(authUrl, '_blank', 'noopener'));
+		const link = [...entry().querySelectorAll<HTMLAnchorElement>('a')].find((item) => item.textContent?.trim() === 'Open the sign-in page');
+		expect(link?.getAttribute('href')).toBe(authUrl);
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(status).toHaveBeenCalledWith('c1');
+		await vi.advanceTimersByTimeAsync(1000);
+		await settle(() => expect(test).toHaveBeenCalledTimes(2));
+		await settle(() => expect(entry().textContent).toContain('Connected over streamable'));
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('shows a failed sign-in as an alert in the entry (M7-11)', async () => {
+	vi.useFakeTimers();
+	try {
+		vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(signIn);
+		vi.spyOn(agentsApi, 'connectMcp').mockResolvedValue({ id: 'c1', authUrl: 'http://127.0.0.1:9/authorize', needsClient: false });
+		vi.spyOn(agentsApi, 'connectStatus').mockResolvedValue({ state: 'error', error: 'access_denied by the user' });
+		vi.spyOn(window, 'open').mockReturnValue(null);
+		openMcp(remoteDocs);
+		click('Test connection', entry());
+		await settle(() => expect(connectButton()).toBeDefined());
+		connectButton()!.click();
+		flushSync();
+		await vi.advanceTimersByTimeAsync(1000);
+		await settle(() => expect([...entry().querySelectorAll('[role="alert"]')].map((item) => item.textContent).join(' ')).toContain('access_denied by the user'));
+	} finally {
+		vi.useRealTimers();
+	}
+});

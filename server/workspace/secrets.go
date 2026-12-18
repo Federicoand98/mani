@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,30 +80,13 @@ func (s *Server) handleTestMCP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad request body: "+err.Error())
 		return
 	}
-	dir := s.opt.Dir
-	if in.Path != "" {
-		abs, err := s.resolve(in.Path, true)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		dir = filepath.Dir(abs)
-	}
-	spec, ps := manifest.Check([]byte(in.Text), dir)
-	var server *manifest.MCPSpec
-	for i := range spec.Capabilities.MCP {
-		if spec.Capabilities.MCP[i].Name == in.Server {
-			server = &spec.Capabilities.MCP[i]
-			break
-		}
-	}
+	server, msg, code := s.mcpServer(in.Text, in.Path, in.Server)
 	if server == nil {
-		// A parse error (a ${VAR} with no value, bad YAML) leaves no servers.
-		if len(ps) > 0 && len(spec.Capabilities.MCP) == 0 {
-			writeJSON(w, http.StatusOK, MCPTestResult{Tools: []MCPTool{}, Error: ps[0].Message})
-			return
+		if code == http.StatusOK {
+			writeJSON(w, http.StatusOK, MCPTestResult{Tools: []MCPTool{}, Error: msg})
+		} else {
+			writeError(w, code, msg)
 		}
-		writeError(w, http.StatusNotFound, "no mcp server named "+in.Server+" in this manifest")
 		return
 	}
 
@@ -113,7 +97,7 @@ func (s *Server) handleTestMCP(w http.ResponseWriter, r *http.Request) {
 		URL: server.URL, Headers: server.Headers,
 	})
 	if err != nil {
-		writeJSON(w, http.StatusOK, MCPTestResult{Tools: []MCPTool{}, Error: err.Error()})
+		writeJSON(w, http.StatusOK, MCPTestResult{Tools: []MCPTool{}, Error: err.Error(), NeedsSignIn: errors.Is(err, mcp.ErrNeedsSignIn)})
 		return
 	}
 	defer sess.Close()
@@ -122,4 +106,29 @@ func (s *Server) handleTestMCP(w http.ResponseWriter, r *http.Request) {
 		out.Tools = append(out.Tools, MCPTool{Name: t.Name(), Description: t.Description()})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// mcpServer finds the named server in a manifest text that may not be saved
+// yet; path places it, so !include resolves next to the file. With no server,
+// code says why: 200 means a parse error (a ${VAR} with no value, bad YAML)
+// that left no servers, and msg is that problem.
+func (s *Server) mcpServer(text, path, name string) (srv *manifest.MCPSpec, msg string, code int) {
+	dir := s.opt.Dir
+	if path != "" {
+		abs, err := s.resolve(path, true)
+		if err != nil {
+			return nil, err.Error(), http.StatusBadRequest
+		}
+		dir = filepath.Dir(abs)
+	}
+	spec, ps := manifest.Check([]byte(text), dir)
+	for i := range spec.Capabilities.MCP {
+		if spec.Capabilities.MCP[i].Name == name {
+			return &spec.Capabilities.MCP[i], "", http.StatusOK
+		}
+	}
+	if len(ps) > 0 && len(spec.Capabilities.MCP) == 0 {
+		return nil, ps[0].Message, http.StatusOK
+	}
+	return nil, "no mcp server named " + name + " in this manifest", http.StatusNotFound
 }

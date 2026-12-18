@@ -512,7 +512,16 @@ export const en = {
 		failed: 'Connection failed.',
 		noTools: 'The server offers no tools.',
 		missing: 'Not offered by the server:',
-		removeTool: (name: string) => `Remove ${name}`
+		removeTool: (name: string) => `Remove ${name}`,
+		connect: 'Connect',
+		connecting: 'Connecting…',
+		needsClient: 'This server has no automatic registration: enter the OAuth client it gave you.',
+		clientId: 'Client ID',
+		clientSecret: 'Client secret',
+		clientSecretHelp: 'Leave empty for a public client.',
+		openSignIn: 'Open the sign-in page',
+		waiting: 'Waiting for the sign-in in the other tab…',
+		signedIn: 'Signed in.'
 	}
 };
 

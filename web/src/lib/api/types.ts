@@ -435,6 +435,40 @@ export interface MCPTestResult {
   transport?: string; // streamable, sse or stdio
   tools: MCPTool[];
   error?: string;
+  /**
+   * NeedsSignIn: the server wants an OAuth token mani does not have; the
+   * console offers Connect (M7-11).
+   */
+  needsSignIn?: boolean;
+}
+/**
+ * MCPConnectInput starts a sign-in to one server of a manifest text. ClientID
+ * and ClientSecret are the manual client, for an auth server without dynamic
+ * registration (M7-10); auth.json keeps them only once the sign-in succeeds.
+ */
+export interface MCPConnectInput {
+  text: string;
+  path: string;
+  server: string;
+  clientId?: string;
+  clientSecret?: string;
+}
+/**
+ * MCPConnectResult is the page to sign in at, or NeedsClient when the console
+ * has to ask for a client_id first.
+ */
+export interface MCPConnectResult {
+  id?: string;
+  authUrl?: string;
+  needsClient: boolean;
+  error?: string;
+}
+/**
+ * MCPConnectStatus is how a sign-in started by POST /api/mcp/connect went.
+ */
+export interface MCPConnectStatus {
+  state: 'pending' | 'done' | 'error';
+  error?: string;
 }
 export interface MCPTool {
   name: string;

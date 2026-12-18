@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { isMap, isNode, isSeq, visit } from 'yaml';
 	import { agentsApi, api, secretsApi } from '../api/client.ts';
 	import type { MCPTestResult, Secret } from '../api/types.ts';
@@ -37,6 +37,11 @@
 	let secrets = $state<Secret[]>([]);
 	let secretsError = $state('');
 	let secretForm = $state<{ name: string; value: string; error: string } | null>(null);
+	type Connect = { busy?: boolean; needsClient?: boolean; clientId: string; clientSecret: string; authUrl?: string; waiting?: boolean; error?: string };
+	let connects = $state<Record<string, Connect>>({});
+	const polls = new Map<string, ReturnType<typeof setInterval>>();
+	let destroyed = false;
+	onDestroy(() => { destroyed = true; polls.forEach(clearInterval); });
 	let modelRetry = $state(0);
 	const provider = $derived(ed.str(['identity', 'provider']));
 	const model = $derived(ed.str(['identity', 'model']));
@@ -319,6 +324,54 @@
 		}
 	}
 
+	function stopPoll(name: string) {
+		clearInterval(polls.get(name));
+		polls.delete(name);
+	}
+
+	// Connect registers mani with the server's auth server; the sign-in happens in
+	// another tab, and its callback on 127.0.0.1 stores the token (M7-11).
+	async function connectMcp(name: string) {
+		const c = connects[name] ?? { clientId: '', clientSecret: '' };
+		stopPoll(name);
+		connects[name] = { ...c, busy: true, error: '', authUrl: undefined, waiting: false };
+		try {
+			const manual = c.needsClient && c.clientId;
+			const input = { text: ed.text, path: ed.path, server: name, ...(manual ? { clientId: c.clientId, clientSecret: c.clientSecret } : {}) };
+			const res = await agentsApi.connectMcp(input);
+			if (res.needsClient) {
+				connects[name] = { ...c, needsClient: true, error: c.needsClient ? res.error : '' };
+			} else if (res.authUrl && res.id) {
+				connects[name] = { ...c, needsClient: false, authUrl: res.authUrl, waiting: true };
+				if (destroyed) return;
+				window.open(res.authUrl, '_blank', 'noopener');
+				const id = res.id;
+				polls.set(name, setInterval(() => pollConnect(name, id), 1000));
+			} else {
+				connects[name] = { ...c, error: res.error || t.mcp.failed };
+			}
+		} catch (error) {
+			connects[name] = { ...c, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
+	async function pollConnect(name: string, id: string) {
+		try {
+			const st = await agentsApi.connectStatus(id);
+			if (!polls.has(name) || st.state === 'pending') return;
+			stopPoll(name);
+			if (st.state === 'done') {
+				delete connects[name];
+				testMcp(name);
+			} else {
+				connects[name] = { ...connects[name], waiting: false, error: st.error || t.mcp.failed };
+			}
+		} catch (error) {
+			stopPoll(name);
+			connects[name] = { ...connects[name], waiting: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
 	// An empty tools: means every tool, so all ticked removes the key and the last tick stays.
 	function setMcpTool(index: number, offered: string[], tool: string, on: boolean) {
 		const p = ['capabilities', 'mcp', index, 'tools'];
@@ -525,7 +578,29 @@
 							{#if test.ok}<span class="help" role="status">{t.mcp.connected(test.transport ?? '')}</span>
 							{:else}<span class="field-error" role="alert">{test.error || t.mcp.failed}</span>{/if}
 						{/if}
+						{#if remote && test?.needsSignIn && !test.running && !connects[name]?.needsClient}
+							{@const c = connects[name]}
+							<button type="button" class="btn primary small" disabled={c?.busy} onclick={() => connectMcp(name)}>{c?.busy ? t.mcp.connecting : t.mcp.connect}</button>
+						{/if}
 					</div>
+					{#if remote && connects[name] && mcpTests[name]?.needsSignIn}
+						{@const c = connects[name]}
+						<div class="connect" data-connect={name}>
+							{#if c.needsClient}
+								<span class="help">{t.mcp.needsClient}</span>
+								<form class="client-form" onsubmit={(e) => { e.preventDefault(); connectMcp(name); }}>
+									<label class="field"><span class="label">{t.mcp.clientId}</span><input class="input mono" required value={c.clientId} oninput={(e) => c.clientId = e.currentTarget.value} /></label>
+									<div class="field"><label class="field"><span class="label">{t.mcp.clientSecret}</span><input class="input mono" type="password" autocomplete="new-password" aria-describedby="client-secret-help-{index}" value={c.clientSecret} oninput={(e) => c.clientSecret = e.currentTarget.value} /></label><span class="help" id="client-secret-help-{index}">{t.mcp.clientSecretHelp}</span></div>
+									<button type="submit" class="btn secondary small" disabled={c.busy || !c.clientId}>{t.mcp.connect}</button>
+								</form>
+							{/if}
+							{#if c.waiting}
+								<span class="help" role="status">{t.mcp.waiting}</span>
+								<a href={c.authUrl} target="_blank" rel="noopener noreferrer">{t.mcp.openSignIn}</a>
+							{/if}
+							{#if c.error}<span class="field-error" role="alert">{c.error}</span>{/if}
+						</div>
+					{/if}
 					{#if test?.ok}
 						<div class="tool-list">
 							{#each test.tools as tool (tool.name)}
@@ -730,6 +805,8 @@
 	.add { align-self: flex-start; }
 	.headers { display: grid; gap: 8px; }
 	.entry > .seg { justify-self: start; }
+	.connect { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+	.client-form { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 	.header-row, .secret-row, .mcp-test { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 	.header-row .input { flex: 1; min-width: 140px; }
 	.header-name { flex: 1; min-width: 140px; overflow-wrap: anywhere; }

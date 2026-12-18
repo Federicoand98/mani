@@ -409,6 +409,35 @@ type MCPTestResult struct {
 	Transport string    `json:"transport,omitempty"` // streamable, sse or stdio
 	Tools     []MCPTool `json:"tools"`
 	Error     string    `json:"error,omitempty"`
+	// NeedsSignIn: the server wants an OAuth token mani does not have; the
+	// console offers Connect (M7-11).
+	NeedsSignIn bool `json:"needsSignIn,omitempty"`
+}
+
+// MCPConnectInput starts a sign-in to one server of a manifest text. ClientID
+// and ClientSecret are the manual client, for an auth server without dynamic
+// registration (M7-10); auth.json keeps them only once the sign-in succeeds.
+type MCPConnectInput struct {
+	Text         string `json:"text"`
+	Path         string `json:"path"`
+	Server       string `json:"server"`
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+}
+
+// MCPConnectResult is the page to sign in at, or NeedsClient when the console
+// has to ask for a client_id first.
+type MCPConnectResult struct {
+	ID          string `json:"id,omitempty"`
+	AuthURL     string `json:"authUrl,omitempty"`
+	NeedsClient bool   `json:"needsClient"`
+	Error       string `json:"error,omitempty"`
+}
+
+// MCPConnectStatus is how a sign-in started by POST /api/mcp/connect went.
+type MCPConnectStatus struct {
+	State string `json:"state" tstype:"'pending' | 'done' | 'error'"`
+	Error string `json:"error,omitempty"`
 }
 
 type MCPTool struct {

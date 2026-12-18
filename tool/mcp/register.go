@@ -34,6 +34,14 @@ type Registration struct {
 // stored in auth.json under serverURL. It writes nothing: every sign-in registers
 // again, because the redirect port of `mani web` can change between sign-ins.
 func Register(ctx context.Context, serverURL, redirectURL string) (*Registration, error) {
+	return RegisterWithClient(ctx, serverURL, redirectURL, "", "")
+}
+
+// RegisterWithClient is Register with a manual client typed in the console,
+// used when the auth server has no Dynamic Client Registration in place of the
+// one in auth.json. It is saved only by a successful Exchange, so a wrong
+// client never sticks.
+func RegisterWithClient(ctx context.Context, serverURL, redirectURL, clientID, clientSecret string) (*Registration, error) {
 	c := &http.Client{Transport: baseTransport, Timeout: 30 * time.Second, CheckRedirect: httpsOrLoopback}
 
 	challenges, err := signInChallenges(ctx, c, serverURL)
@@ -82,6 +90,8 @@ func Register(ctx context.Context, serverURL, redirectURL string) (*Registration
 			return nil, registerError(serverURL, err)
 		}
 		id, secret = resp.ClientID, resp.ClientSecret
+	} else if clientID != "" {
+		id, secret = clientID, clientSecret
 	} else {
 		a, err := config.LoadAuth()
 		if err != nil {
@@ -184,4 +194,36 @@ func resourceMetadata(ctx context.Context, c *http.Client, hint, serverURL strin
 		return prm, nil
 	}
 	return &oauthex.ProtectedResourceMetadata{AuthorizationServers: []string{origin}, Resource: serverURL}, nil
+}
+
+// AuthURL is the page where someone signs in to the server: PKCE with S256 on
+// verifier, and the resource the token is for (RFC 8707).
+func (r *Registration) AuthURL(state, verifier string) string {
+	return r.Config.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("resource", r.Resource))
+}
+
+// Exchange trades the code of a finished sign-in for a token and saves it in
+// auth.json as the oauth Credential of serverURL, with what a refresh needs.
+func (r *Registration) Exchange(ctx context.Context, serverURL, code, verifier string) error {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Transport: baseTransport, Timeout: 30 * time.Second})
+	tok, err := r.Config.Exchange(ctx, code, oauth2.VerifierOption(verifier), oauth2.SetAuthURLParam("resource", r.Resource))
+	if err != nil {
+		var re *oauth2.RetrieveError
+		if errors.As(err, &re) && re.ErrorCode != "" {
+			return fmt.Errorf("the auth server of %s refused the sign-in (%s)", serverURL, re.ErrorCode)
+		}
+		// Never quote the response: a token endpoint may echo secrets.
+		return fmt.Errorf("the auth server of %s did not give a token", serverURL)
+	}
+	oauthMu.Lock() // no refresh of the old Credential races this save
+	defer oauthMu.Unlock()
+	return config.UpdateAuth(func(a *config.Auth) {
+		if a.MCP == nil {
+			a.MCP = map[string]config.Credential{}
+		}
+		a.MCP[serverURL] = config.Credential{
+			Type: config.CredOAuth, Access: tok.AccessToken, Refresh: tok.RefreshToken, ExpiresAt: tok.Expiry,
+			ClientID: r.Config.ClientID, ClientSecret: r.Config.ClientSecret, TokenURL: r.Config.Endpoint.TokenURL,
+		}
+	})
 }
