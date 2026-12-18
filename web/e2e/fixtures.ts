@@ -11,6 +11,7 @@ export type Mani = {
 	url: string; // base URL, without the token
 	link: string; // the one-time sign-in link mani printed
 	ollama: string; // a fake Ollama with two models
+	mcp: string; // a fake remote MCP server (Streamable HTTP) at /mcp
 	home: string; // where config.json and auth.json live for this test
 };
 
@@ -70,7 +71,9 @@ function fakeOllama(): Promise<Server> {
 						? { name: 'read', arguments: { path: 'notes.txt' } }
 						: lastMsg.role === 'user' && said.includes('run it')
 							? { name: 'bash', arguments: { command: 'echo hello-from-bash' } }
-							: null;
+							: lastMsg.role === 'user' && said.includes('search docs')
+								? { name: 'search', arguments: { query: 'mani' } }
+								: null;
 				if (toolCall || lastMsg.role === 'tool') {
 					res.setHeader('Content-Type', 'application/x-ndjson');
 					const message = toolCall
@@ -102,16 +105,76 @@ function fakeOllama(): Promise<Server> {
 	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
 }
 
+// A fake remote MCP server: Streamable HTTP with plain JSON answers, no
+// sessions, 405 on the optional GET stream. It wants "Authorization: Bearer
+// s3cret" (401 otherwise) and offers two tools; "search" answers "found: <query>".
+// /__auth returns every Authorization header it saw.
+function fakeMCP(): Promise<Server> {
+	const auth: string[] = [];
+	const tools = [
+		{ name: 'search', description: 'Search the docs', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
+		{ name: 'fetch_page', description: 'Fetch one docs page', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }
+	];
+	const s = createServer((req, res) => {
+		if (req.url === '/__auth') {
+			res.setHeader('Content-Type', 'application/json');
+			res.end(JSON.stringify(auth));
+			return;
+		}
+		if (req.url !== '/mcp' || req.method !== 'POST') {
+			res.statusCode = req.url === '/mcp' ? 405 : 404;
+			res.end();
+			return;
+		}
+		auth.push(req.headers.authorization ?? '');
+		if (req.headers.authorization !== 'Bearer s3cret') {
+			res.statusCode = 401;
+			res.end('unauthorized');
+			return;
+		}
+		let body = '';
+		req.on('data', (d) => (body += d));
+		req.on('end', () => {
+			let msg;
+			try {
+				msg = JSON.parse(body);
+			} catch {
+				res.statusCode = 400;
+				res.end('bad json');
+				return;
+			}
+			if (msg.id === undefined) {
+				res.statusCode = 202; // a notification
+				res.end();
+				return;
+			}
+			const result =
+				msg.method === 'initialize'
+					? { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake-docs', version: '1.0.0' } }
+					: msg.method === 'tools/list'
+						? { tools }
+						: msg.method === 'tools/call'
+							? { content: [{ type: 'text', text: 'found: ' + msg.params?.arguments?.query }] }
+							: undefined;
+			res.setHeader('Content-Type', 'application/json');
+			res.end(JSON.stringify(result ? { jsonrpc: '2.0', id: msg.id, result } : { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } }));
+		});
+	});
+	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
+}
+
 export const test = base.extend<{ mani: Mani }>({
 	mani: async ({}, use) => {
 		const root = resolve(import.meta.dirname, '../test-results/runtime');
 		mkdirSync(root, { recursive: true });
 		const home = mkdtempSync(join(root, 'mani-e2e-'));
 		const ollama = await fakeOllama();
+		const mcp = await fakeMCP();
 		// Port 0: the kernel picks a free port, so parallel workers never collide;
 		// mani prints the address it got, and the link below carries it.
 		const proc = spawn(BIN, ['web', '--no-open', '--addr', '127.0.0.1:0', '--dir', home], {
-			env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+			// DOCS_TOKEN out: the environment wins over Secrets, and the MCP tests set it as a Secret.
+			env: { ...process.env, DOCS_TOKEN: undefined, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
 		});
 		const link = await new Promise<string>((ok, fail) => {
 			let out = '';
@@ -127,10 +190,12 @@ export const test = base.extend<{ mani: Mani }>({
 			url: new URL(link).origin,
 			link,
 			ollama: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
+			mcp: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`,
 			home
 		});
 		proc.kill();
 		ollama.close();
+		mcp.close();
 		rmSync(home, { recursive: true, force: true });
 	}
 });
