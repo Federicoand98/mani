@@ -2,10 +2,16 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/Federicoand98/mani/config"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // unauthorizedMCP is a remote MCP server that answers 401 to everything: it
@@ -106,6 +112,100 @@ func TestSchedules_SaysWhenAnMCPServerNeedsSignIn(t *testing.T) {
 			}
 			if s.NeedsSignIn != tt.want {
 				t.Errorf("needsSignIn = %v, want %v (error %q)", s.NeedsSignIn, tt.want, s.Error)
+			}
+		})
+	}
+}
+
+// oauthMCP is a remote MCP server that only accepts the Bearer token "fresh",
+// with a token endpoint that hands out "fresh" for a refresh grant, or answers
+// invalid_grant when refreshOK is false. It returns the MCP and token urls and
+// the number of requests to the token endpoint.
+func oauthMCP(t *testing.T, refreshOK bool) (mcpURL, tokenURL string, refreshes *atomic.Int32) {
+	t.Helper()
+	refreshes = &atomic.Int32{}
+	s := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "fake", Version: "0"}, nil)
+	h := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return s }, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			refreshes.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if !refreshOK || r.FormValue("refresh_token") != "old-refresh" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "fresh", "refresh_token": "new-refresh",
+				"expires_in": 3600, "token_type": "Bearer",
+			})
+		case "/mcp":
+			if r.Header.Get("Authorization") != "Bearer fresh" {
+				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			h.ServeHTTP(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts.URL + "/mcp", ts.URL + "/token", refreshes
+}
+
+// M7-11: a scheduled agent whose stored token has expired renews it on its own
+// and starts; when the renewal is refused it never opens a browser, stays in
+// "error" and says needsSignIn.
+func TestSchedules_AnExpiredTokenInAnUnattendedRun(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		refreshOK bool
+	}{
+		{"refresh accepted", true},
+		{"refresh refused", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Started first so it closes last, after the daemon holding its stream.
+			mcpURL, tokenURL, refreshes := oauthMCP(t, tt.refreshOK)
+			e := newAgentEnv(t)
+			useFakeClock(t) // no retry fires while the test reads
+			if err := config.UpdateAuth(func(a *config.Auth) {
+				a.MCP = map[string]config.Credential{mcpURL: {
+					Type: config.CredOAuth, Access: "stale", Refresh: "old-refresh",
+					ExpiresAt: time.Now().Add(-time.Hour), ClientID: "cid", TokenURL: tokenURL,
+				}}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			write(t, e.dir, "a.yaml", triggered("a", "1h")+
+				"capabilities:\n  mcp:\n    - name: docs\n      url: "+mcpURL+"\n")
+			e.srv.daemons.scan()
+
+			if tt.refreshOK {
+				eventually(t, "a active", activeWithNext(e, "a.yaml"))
+				a, err := config.LoadAuth()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c := a.MCP[mcpURL]; c.Access != "fresh" || c.Refresh != "new-refresh" {
+					t.Errorf("auth.json not renewed: access=%q refresh=%q", c.Access, c.Refresh)
+				}
+				if s := e.schedules()["a.yaml"]; s.NeedsSignIn || s.Error != "" {
+					t.Errorf("needsSignIn = %v, error = %q, want neither", s.NeedsSignIn, s.Error)
+				}
+				return
+			}
+			eventually(t, "a error", func() bool {
+				st, ok := hostState(e, "a.yaml")
+				return ok && st.State == "error"
+			})
+			if s := e.schedules()["a.yaml"]; !s.NeedsSignIn || s.Error == "" {
+				t.Errorf("needsSignIn = %v, error = %q, want needsSignIn with a message", s.NeedsSignIn, s.Error)
+			}
+			if refreshes.Load() == 0 {
+				t.Error("token endpoint never called: the refresh was not attempted")
 			}
 		})
 	}
