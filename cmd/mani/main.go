@@ -9,6 +9,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/config"
+	"github.com/Federicoand98/mani/manifest"
 )
 
 func main() {
@@ -16,6 +17,7 @@ func main() {
 	if err != nil {
 		fail(exitUsage, "config load", err)
 	}
+	manifest.LookupSecret = config.LookupSecret
 
 	arg := ""
 	args := []string{}

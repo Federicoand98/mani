@@ -26,6 +26,9 @@ type Credential struct {
 
 type Auth struct {
 	Providers map[string]Credential `json:"providers"`
+	// Secrets are the named values a manifest ${VAR} falls back to when the
+	// environment does not define the name.
+	Secrets map[string]string `json:"secrets,omitempty"`
 }
 
 func AuthPath() string {
@@ -95,4 +98,32 @@ func (a Auth) Set(provider string, cred Credential) {
 
 func (a Auth) Delete(provider string) {
 	delete(a.Providers, provider)
+}
+
+func (a Auth) Secret(name string) (string, bool) {
+	v, ok := a.Secrets[name]
+	return v, ok
+}
+
+func (a *Auth) SetSecret(name, value string) {
+	if a.Secrets == nil {
+		a.Secrets = map[string]string{}
+	}
+
+	a.Secrets[name] = value
+}
+
+func (a Auth) DeleteSecret(name string) {
+	delete(a.Secrets, name)
+}
+
+// LookupSecret reads auth.json on every call, so a Secret set from the console
+// is seen by the next manifest load. A missing or unreadable file has no Secrets.
+func LookupSecret(name string) (string, bool) {
+	a, err := LoadAuth()
+	if err != nil {
+		return "", false
+	}
+
+	return a.Secret(name)
 }

@@ -511,7 +511,11 @@ func (r *Runtime) LastResponse() string {
 // --------------- Commands ----------------
 
 func (r *Runtime) Login(provider string, cred config.Credential) error {
-	auth, _ := config.LoadAuth()
+	// an unreadable auth.json must not be overwritten: its Secrets would be lost
+	auth, err := config.LoadAuth()
+	if err != nil {
+		return err
+	}
 	auth.Set(provider, cred)
 	if err := config.SaveAuth(auth); err != nil {
 		return err
@@ -525,7 +529,11 @@ func (r *Runtime) Login(provider string, cred config.Credential) error {
 }
 
 func (r *Runtime) Logout(provider string) error {
-	auth, _ := config.LoadAuth()
+	// an unreadable auth.json must not be overwritten: its Secrets would be lost
+	auth, err := config.LoadAuth()
+	if err != nil {
+		return err
+	}
 	auth.Delete(provider)
 	return config.SaveAuth(auth)
 }
