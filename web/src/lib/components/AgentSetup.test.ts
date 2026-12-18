@@ -3,7 +3,7 @@ import { flushSync } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
 import AgentSetup from './AgentSetup.svelte';
 import { ManifestState } from '../agents/editor.svelte.ts';
-import { api } from '../api/client.ts';
+import { agentsApi, api, secretsApi } from '../api/client.ts';
 import { app } from '../state.svelte.ts';
 
 class Draft extends ManifestState {
@@ -72,6 +72,7 @@ beforeEach(() => {
 	app.providersLoaded = true;
 	app.providers = [{ name: 'local', label: 'Local', enabled: true, local: true, auth: 'none', baseUrl: '', custom: false }];
 	vi.spyOn(api, 'models').mockResolvedValue({ models: ['small', 'large'] });
+	vi.spyOn(secretsApi, 'list').mockResolvedValue({ secrets: [] });
 	onerrors.mockClear();
 });
 
@@ -192,7 +193,6 @@ it('edits MCP and all subagent fields with exact manifest paths', () => {
 	click('+ Add MCP server');
 	input('capabilities.mcp[0].name', 'docs');
 	input('capabilities.mcp[0].command', 'node');
-	input('capabilities.mcp[0].url', 'https://example.test/mcp');
 	input('capabilities.mcp[0].args', '["server.js","--stdio"]');
 	click('Subagents');
 	click('+ Add subagent');
@@ -201,7 +201,7 @@ it('edits MCP and all subagent fields with exact manifest paths', () => {
 	input('capabilities.subagents[0].model', 'large');
 	input('capabilities.subagents[0].tools', '["read","grep"]');
 	input('capabilities.subagents[0].prompt', 'Search first.');
-	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs', command: 'node', url: 'https://example.test/mcp', args: ['server.js', '--stdio'] });
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs', command: 'node', args: ['server.js', '--stdio'] });
 	expect(ed.map(['capabilities', 'subagents', 0])).toEqual({ name: 'research', description: 'Find sources', model: 'large', tools: ['read', 'grep'], prompt: 'Search first.' });
 	click('Remove subagent');
 	click('MCP');
@@ -429,4 +429,240 @@ it('says that scheduled calls set to Ask wait in Approvals, and an include does 
 	setup('agent');
 	expect(document.body.textContent).toContain('Included from instructions.md.');
 	expect(document.body.textContent).not.toContain('edit in File');
+});
+
+// M7 3.2 - Workbench, tab Tools > MCP (M7-5, M7-6, M7-12).
+const withMcp = (server: string) => template.replace('policy:\n', `  mcp:\n${server}policy:\n`);
+const remoteDocs = withMcp('    - name: docs\n      url: https://docs.example.test/mcp\n');
+const mcpTools = { ok: true, transport: 'streamable', tools: [
+	{ name: 'search', description: 'Search the docs' },
+	{ name: 'fetch', description: 'Fetch a page' },
+	{ name: 'write', description: 'Write a note' }
+] };
+
+function openMcp(text = template) {
+	const ed = setup('tools', text);
+	(document.getElementById('setup-tab-tools-mcp') as HTMLButtonElement).click();
+	flushSync();
+	return ed;
+}
+
+function entry() {
+	const found = document.querySelector<HTMLElement>('[data-path="capabilities.mcp[0]"]');
+	if (!found) throw new Error('Missing MCP entry');
+	return found;
+}
+
+function mode(text: 'Local' | 'Remote') {
+	const group = entry().querySelector<HTMLElement>('[role="group"][aria-label="Server location"]');
+	if (!group) throw new Error('Missing server location');
+	return [...group.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === text)!;
+}
+
+function field(selector: string) {
+	const found = entry().querySelector<HTMLInputElement>(selector);
+	if (!found) throw new Error(`Missing ${selector}`);
+	return found;
+}
+
+function type(element: HTMLInputElement, value: string) {
+	element.value = value;
+	element.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+}
+
+function tool(name: string) {
+	return field(`input[type="checkbox"][data-mcp-tool="${name}"]`);
+}
+
+async function settle(check: () => void) {
+	await vi.waitFor(() => {
+		flushSync();
+		check();
+	});
+}
+
+it('switches an MCP server between local and remote and drops the keys of the other location (M7-12, M7-6)', () => {
+	const ed = openMcp();
+	click('+ Add MCP server');
+	expect(mode('Local').getAttribute('aria-pressed')).toBe('true');
+	expect(mode('Remote').getAttribute('aria-pressed')).toBe('false');
+	expect(entry().querySelector('[data-path="capabilities.mcp[0].url"]')).toBeNull();
+	expect(entry().querySelector('input[aria-label="New header name"]')).toBeNull();
+	input('capabilities.mcp[0].name', 'docs');
+	input('capabilities.mcp[0].command', 'node');
+	input('capabilities.mcp[0].args', '["server.js"]');
+	input('capabilities.mcp[0].risk', 'write');
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs', command: 'node', args: ['server.js'], risk: 'write' });
+	mode('Remote').click();
+	flushSync();
+	expect(mode('Remote').getAttribute('aria-pressed')).toBe('true');
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs' });
+	expect(entry().querySelector('[data-path="capabilities.mcp[0].command"]')).toBeNull();
+	expect(entry().querySelector('[data-path="capabilities.mcp[0].args"]')).toBeNull();
+	input('capabilities.mcp[0].url', 'https://docs.example.test/mcp');
+	type(field('input[aria-label="New header name"]'), 'X-Team');
+	type(field('input[aria-label="New header value"]'), 'core');
+	click('+ Add header', entry());
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs', url: 'https://docs.example.test/mcp', headers: { 'X-Team': 'core' } });
+	mode('Local').click();
+	flushSync();
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'docs' });
+	expect(entry().querySelector('[data-path="capabilities.mcp[0].url"]')).toBeNull();
+	expect(ed.text).toContain('- read  # Reading stays included.');
+});
+
+it('opens a server with a url as remote and keeps an execute risk when switching to remote', () => {
+	openMcp(remoteDocs);
+	expect(mode('Remote').getAttribute('aria-pressed')).toBe('true');
+	expect(control('capabilities.mcp[0].url').value).toBe('https://docs.example.test/mcp');
+	component?.$destroy();
+	document.body.innerHTML = '';
+	const ed = openMcp(withMcp('    - name: shell\n      command: node\n      risk: execute\n'));
+	expect(mode('Local').getAttribute('aria-pressed')).toBe('true');
+	mode('Remote').click();
+	flushSync();
+	expect(ed.map(['capabilities', 'mcp', 0])).toEqual({ name: 'shell', risk: 'execute' });
+});
+
+it('edits, adds and removes remote headers, removing the key with the last one (M7-12)', () => {
+	const ed = openMcp(withMcp('    - name: docs\n      url: https://docs.example.test/mcp\n      headers:\n        Authorization: Bearer ${DOCS_TOKEN}\n'));
+	const row = entry().querySelector<HTMLElement>('[data-header="Authorization"]')!;
+	expect(row).not.toBeNull();
+	const value = row.querySelector<HTMLInputElement>('input[aria-label="Value of Authorization"]')!;
+	expect(value.value).toBe('Bearer ${DOCS_TOKEN}');
+	type(value, 'Token ${DOCS_TOKEN}');
+	type(field('input[aria-label="New header name"]'), 'X-Team');
+	type(field('input[aria-label="New header value"]'), 'core');
+	click('+ Add header', entry());
+	expect(ed.map(['capabilities', 'mcp', 0, 'headers'])).toEqual({ Authorization: 'Token ${DOCS_TOKEN}', 'X-Team': 'core' });
+	click('Remove', entry().querySelector<HTMLElement>('[data-header="Authorization"]')!);
+	expect(ed.map(['capabilities', 'mcp', 0, 'headers'])).toEqual({ 'X-Team': 'core' });
+	click('Remove', entry().querySelector<HTMLElement>('[data-header="X-Team"]')!);
+	expect(ed.has(['capabilities', 'mcp', 0, 'headers'])).toBe(false);
+	expect(ed.str(['capabilities', 'mcp', 0, 'url'])).toBe('https://docs.example.test/mcp');
+});
+
+it('shows each header secret once with its state and sets one without writing it to the manifest (M7-12)', async () => {
+	vi.mocked(secretsApi.list).mockResolvedValue({ secrets: [{ name: 'ORG', env: false }, { name: 'HOME_KEY', env: true }] });
+	const set = vi.spyOn(secretsApi, 'set').mockResolvedValue(null);
+	const ed = openMcp(withMcp(`    - name: docs
+      url: https://docs.example.test/mcp
+      headers:
+        Authorization: Bearer \${DOCS_TOKEN}
+        X-Org: \${ORG}-\${HOME_KEY}
+        X-Again: \${DOCS_TOKEN}
+`));
+	expect(secretsApi.list).toHaveBeenCalledTimes(1);
+	await settle(() => expect(entry().querySelector('[data-secret="HOME_KEY"]')?.textContent).toContain('covered by environment'));
+	expect(entry().querySelectorAll('[data-secret]')).toHaveLength(3);
+	expect(entry().querySelectorAll('[data-secret="DOCS_TOKEN"]')).toHaveLength(1);
+	expect(entry().querySelector('[data-secret="HOME_KEY"] button')).toBeNull();
+	const org = entry().querySelector<HTMLElement>('[data-secret="ORG"]')!;
+	expect([...org.querySelectorAll('button')].map((button) => button.textContent?.trim())).toContain('Replace secret');
+	const token = entry().querySelector<HTMLElement>('[data-secret="DOCS_TOKEN"]')!;
+	click('Set secret', token);
+	const secret = entry().querySelector<HTMLInputElement>('input[type="password"][aria-label="Value of secret DOCS_TOKEN"]')!;
+	expect(secret).not.toBeNull();
+	type(secret, 'token-value');
+	const recheck = vi.spyOn(ed, 'scheduleCheck');
+	click('Save', entry());
+	await settle(() => expect(secretsApi.list).toHaveBeenCalledTimes(2));
+	expect(set).toHaveBeenCalledWith('DOCS_TOKEN', 'token-value');
+	expect(recheck).toHaveBeenCalled(); // ${DOCS_TOKEN} problems go away without a manifest edit
+	expect(ed.text).not.toContain('token-value');
+});
+
+it('offers the risk choices of each location with the right default (M7-6)', () => {
+	const ed = openMcp(remoteDocs);
+	const remote = control('capabilities.mcp[0].risk') as HTMLSelectElement;
+	expect([...remote.options].map((option) => option.value)).toEqual(['', 'network', 'execute']);
+	expect(remote.options[0].textContent?.trim()).toBe('Default (network)');
+	input('capabilities.mcp[0].risk', 'execute');
+	expect(ed.str(['capabilities', 'mcp', 0, 'risk'])).toBe('execute');
+	input('capabilities.mcp[0].risk', '');
+	expect(ed.has(['capabilities', 'mcp', 0, 'risk'])).toBe(false);
+	mode('Local').click();
+	flushSync();
+	const local = control('capabilities.mcp[0].risk') as HTMLSelectElement;
+	expect([...local.options].map((option) => option.value)).toEqual(['', 'none', 'network', 'write', 'execute']);
+	expect(local.options[0].textContent?.trim()).toBe('Default (execute)');
+	input('capabilities.mcp[0].risk', 'none');
+	expect(ed.str(['capabilities', 'mcp', 0, 'risk'])).toBe('none');
+});
+
+it('disables Test connection for a server without a name', () => {
+	openMcp();
+	click('+ Add MCP server');
+	const button = [...entry().querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'Test connection');
+	expect(button?.disabled).toBe(true);
+});
+
+it('tests the connection and writes tools from the checkboxes in server order (M7-12, M7-5)', async () => {
+	const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(mcpTools);
+	const ed = openMcp(remoteDocs);
+	const text = ed.text;
+	click('Test connection', entry());
+	expect(test).toHaveBeenCalledWith({ text, path: 'helper.yaml', server: 'docs' });
+	await settle(() => expect(entry().textContent).toContain('Connected over streamable'));
+	expect(entry().textContent).toContain('Search the docs');
+	expect(entry().textContent).toContain('Fetch a page');
+	expect(['search', 'fetch', 'write'].map((name) => tool(name).checked)).toEqual([true, true, true]);
+	expect(ed.has(['capabilities', 'mcp', 0, 'tools'])).toBe(false);
+	tool('search').click();
+	flushSync();
+	expect(ed.strings(['capabilities', 'mcp', 0, 'tools'])).toEqual(['fetch', 'write']);
+	tool('write').click();
+	flushSync();
+	expect(ed.strings(['capabilities', 'mcp', 0, 'tools'])).toEqual(['fetch']);
+	expect(tool('fetch').disabled).toBe(true);
+	tool('write').click();
+	flushSync();
+	expect(tool('fetch').disabled).toBe(false);
+	expect(ed.strings(['capabilities', 'mcp', 0, 'tools'])).toEqual(['fetch', 'write']);
+	tool('search').click();
+	flushSync();
+	expect(ed.has(['capabilities', 'mcp', 0, 'tools'])).toBe(false);
+});
+
+it('ticks only the listed tools and names the listed tools the server does not offer (M7-5)', async () => {
+	vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(mcpTools);
+	openMcp(withMcp('    - name: docs\n      url: https://docs.example.test/mcp\n      tools: [search, gone]\n'));
+	click('Test connection', entry());
+	await settle(() => expect(entry().querySelector('[data-mcp-tool="search"]')).not.toBeNull());
+	expect(['search', 'fetch', 'write'].map((name) => tool(name).checked)).toEqual([true, false, false]);
+	expect(entry().querySelector('[data-missing-tools]')?.textContent).toContain('gone');
+});
+
+it('shows a failed or rejected connection test as an alert in the entry', async () => {
+	const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValueOnce({ ok: false, tools: [], error: 'connection refused' });
+	openMcp(remoteDocs);
+	click('Test connection', entry());
+	await settle(() => expect(entry().querySelector('[role="alert"]')?.textContent).toContain('connection refused'));
+	expect(entry().querySelector('[data-mcp-tool]')).toBeNull();
+	test.mockRejectedValueOnce(new Error('Workspace offline'));
+	click('Test connection', entry());
+	await settle(() => expect(entry().querySelector('[role="alert"]')?.textContent).toContain('Workspace offline'));
+});
+
+it('never empties tools: by removing the last name the server does not offer (M7-5)', async () => {
+	vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(mcpTools);
+	const ed = openMcp(withMcp('    - name: docs\n      url: https://docs.example.test/mcp\n      tools: [gone, lost]\n'));
+	click('Test connection', entry());
+	await settle(() => expect(entry().querySelector('[data-missing-tools]')).not.toBeNull());
+	entry().querySelector<HTMLButtonElement>('[aria-label="Remove gone"]')!.click();
+	flushSync();
+	expect(ed.strings(['capabilities', 'mcp', 0, 'tools'])).toEqual(['lost']);
+	expect(entry().querySelector<HTMLButtonElement>('[aria-label="Remove lost"]')!.disabled).toBe(true);
+});
+
+it('keeps a header while its value is cleared to type a new one (M7-12)', () => {
+	const ed = openMcp(withMcp('    - name: docs\n      url: https://docs.example.test/mcp\n      headers:\n        Authorization: Bearer old\n'));
+	const value = () => entry().querySelector<HTMLInputElement>('input[aria-label="Value of Authorization"]')!;
+	type(value(), '');
+	expect(ed.str(['capabilities', 'mcp', 0, 'headers', 'Authorization'])).toBe('Bearer old');
+	value().dispatchEvent(new Event('blur'));
+	expect(value().value).toBe('Bearer old'); // an empty field shows what the file still sends
+	type(value(), 'Bearer new');
+	expect(ed.str(['capabilities', 'mcp', 0, 'headers', 'Authorization'])).toBe('Bearer new');
 });

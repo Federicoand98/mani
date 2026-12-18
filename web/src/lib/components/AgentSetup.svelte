@@ -1,10 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { isMap, isNode, isSeq, visit } from 'yaml';
-	import { api } from '../api/client.ts';
+	import { agentsApi, api, secretsApi } from '../api/client.ts';
+	import type { MCPTestResult, Secret } from '../api/types.ts';
 	import { BUILTIN_TOOLS, Include, Manifest, type Path } from '../agents/doc.ts';
 	import type { ManifestState } from '../agents/editor.svelte.ts';
 	import { TOOL_INFO } from '../agents/tools.ts';
+	import { m as t } from '../messages/en.ts';
 	import { app } from '../state.svelte.ts';
 	import MarkdownEditor from './MarkdownEditor.svelte';
 	import NativeFolderInput from './NativeFolderInput.svelte';
@@ -29,6 +31,12 @@
 	let models = $state<string[]>([]);
 	let modelsLoading = $state(false);
 	let providerRetry = $state(0);
+	let mcpModes = $state<Record<number, 'local' | 'remote'>>({});
+	let mcpTests = $state<Record<string, MCPTestResult & { running?: boolean }>>({});
+	let newHeaders = $state<Record<number, { name: string; value: string }>>({});
+	let secrets = $state<Secret[]>([]);
+	let secretsError = $state('');
+	let secretForm = $state<{ name: string; value: string; error: string } | null>(null);
 	let modelRetry = $state(0);
 	const provider = $derived(ed.str(['identity', 'provider']));
 	const model = $derived(ed.str(['identity', 'model']));
@@ -206,6 +214,12 @@
 
 	function remove(path: Path, index: number) {
 		ed.edit((m) => m.removeAt(path, index));
+		if (path[1] === 'mcp') {
+			const byIndex = <T,>(values: Record<number, T>) => Object.fromEntries(Object.entries(values).flatMap(([i, value]) =>
+				+i === index ? [] : [[+i > index ? +i - 1 : +i, value]]));
+			mcpModes = byIndex(mcpModes);
+			newHeaders = byIndex(newHeaders);
+		}
 		// Indexed drafts follow their entry when an earlier row is removed.
 		const shift = <T,>(values: Record<string, T>) => Object.fromEntries(Object.entries(values).flatMap(([id, value]) => {
 			const p: Path = JSON.parse(id);
@@ -245,6 +259,73 @@
 		set(['policy', 'tools', name], fallback);
 		overrideName = '';
 		overrideError = '';
+	}
+
+	// --- MCP servers ---
+	const VAR = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+	const mcpMode = (index: number) => mcpModes[index] ?? (ed.str(['capabilities', 'mcp', index, 'url']) ? 'remote' : 'local');
+	const headerVars = (index: number) => [...new Set(Object.values(ed.map(['capabilities', 'mcp', index, 'headers']))
+		.flatMap((value) => [...String(value ?? '').matchAll(VAR)].map((m) => m[1])))];
+
+	$effect(() => {
+		if (section === 'tools' && toolsTab === 'mcp') untrack(loadSecrets);
+	});
+
+	let secretsEpoch = 0;
+	function loadSecrets() {
+		const epoch = ++secretsEpoch;
+		secretsApi.list().then((result) => { if (epoch === secretsEpoch) { secrets = result.secrets; secretsError = ''; } },
+			(error: unknown) => { if (epoch === secretsEpoch) secretsError = t.mcp.secretsError(error instanceof Error ? error.message : String(error)); });
+	}
+
+	function setMode(index: number, mode: 'local' | 'remote') {
+		const p = ['capabilities', 'mcp', index];
+		mcpModes[index] = mode;
+		delete mcpTests[ed.str([...p, 'name'])];
+		for (const name of ['args', 'url']) { delete drafts[key([...p, name])]; delete sources[key([...p, name])]; delete errors[key([...p, name])]; }
+		ed.edit((m) => {
+			for (const name of mode === 'remote' ? ['command', 'args'] : ['url', 'headers']) m.delete([...p, name]);
+			if (mode === 'remote' && ['none', 'write'].includes(m.str([...p, 'risk']))) m.delete([...p, 'risk']);
+		});
+	}
+
+	function addHeader(index: number) {
+		const draft = newHeaders[index];
+		const name = draft?.name.trim() ?? '';
+		if (!name || !draft.value) return;
+		set(['capabilities', 'mcp', index, 'headers', name], draft.value);
+		newHeaders[index] = { name: '', value: '' };
+	}
+
+	async function saveSecret() {
+		const form = secretForm;
+		if (!form?.value) return;
+		try {
+			await secretsApi.set(form.name, form.value);
+			if (secretForm?.name === form.name) secretForm = null;
+			loadSecrets();
+			ed.scheduleCheck();
+		} catch (error) {
+			if (secretForm?.name === form.name) secretForm.error = error instanceof Error ? error.message : String(error);
+		}
+	}
+
+	async function testMcp(name: string) {
+		mcpTests[name] = { ok: false, tools: [], running: true };
+		try {
+			mcpTests[name] = await agentsApi.testMcp({ text: ed.text, path: ed.path, server: name });
+		} catch (error) {
+			mcpTests[name] = { ok: false, tools: [], error: error instanceof Error ? error.message : String(error) };
+		}
+	}
+
+	// An empty tools: means every tool, so all ticked removes the key and the last tick stays.
+	function setMcpTool(index: number, offered: string[], tool: string, on: boolean) {
+		const p = ['capabilities', 'mcp', index, 'tools'];
+		const chosen = ed.strings(p).length ? ed.strings(p) : offered;
+		const kept = offered.filter((name) => name === tool ? on : chosen.includes(name));
+		const missing = ed.strings(p).filter((name) => !offered.includes(name));
+		set(p, kept.length === offered.length && !missing.length ? null : [...kept, ...missing]);
 	}
 
 	function tabKey(event: KeyboardEvent, group: 'tools' | 'policy') {
@@ -376,14 +457,90 @@
 		<div id="setup-tools-mcp" class="pane" role="tabpanel" aria-labelledby="setup-tab-tools-mcp" hidden={toolsTab !== 'mcp'}>
 			{#each ed.list(['capabilities', 'mcp']) as _, index (index)}
 				{@const p = ['capabilities', 'mcp', index]}
+				{@const name = ed.str([...p, 'name'])}
+				{@const remote = mcpMode(index) === 'remote'}
+				{@const test = mcpTests[name]}
+				{@const offered = test?.ok ? test.tools.map((t) => t.name) : []}
+				{@const chosen = ed.strings([...p, 'tools'])}
+				{@const missing = test?.ok ? chosen.filter((t) => !offered.includes(t)) : []}
 				<div class="entry" data-path={pathText(p)}>
 					<div class="entry-head"><strong>{ed.str([...p, 'name']) || 'MCP server'}</strong><button type="button" class="btn ghost small remove" onclick={() => remove(['capabilities', 'mcp'], index)}>Remove server</button></div>
+					<div class="seg small" role="group" aria-label={t.mcp.location}>
+						<button type="button" aria-pressed={!remote} onclick={() => setMode(index, 'local')}>{t.mcp.local}</button>
+						<button type="button" aria-pressed={remote} onclick={() => setMode(index, 'remote')}>{t.mcp.remote}</button>
+					</div>
 					<div class="fields">
 						{@render field([...p, 'name'], 'Name')}
-						{@render field([...p, 'command'], 'Command')}
-						{@render field([...p, 'url'], 'URL', 'text', 'https://')}
-						{@render field([...p, 'args'], 'Arguments (JSON)', 'array', '[]')}
+						{@render select([...p, 'risk'], t.mcp.risk, remote
+							? [['', t.mcp.riskDefaultRemote], ['network', t.mcp.risks.network], ['execute', t.mcp.risks.execute]]
+							: [['', t.mcp.riskDefaultLocal], ...(['none', 'network', 'write', 'execute'] as const).map((r) => [r, t.mcp.risks[r]])])}
+						{#if remote}
+							{@render field([...p, 'url'], 'URL', 'text', 'https://')}
+						{:else}
+							{@render field([...p, 'command'], 'Command')}
+							{@render field([...p, 'args'], 'Arguments (JSON)', 'array', '[]')}
+						{/if}
 					</div>
+					{#if remote}
+						{@const headers = ed.map([...p, 'headers'])}
+						{@const draft = newHeaders[index] ?? { name: '', value: '' }}
+						<div class="headers">
+							<span class="subhead">{t.mcp.headers}</span>
+							{#each Object.entries(headers) as [header, value] (header)}
+								<div class="header-row" data-header={header}>
+									<span class="mono header-name">{header}</span>
+									<input class="input mono" aria-label={t.mcp.headerValue(header)} value={String(value ?? '')} oninput={(e) => { if (e.currentTarget.value) set([...p, 'headers', header], e.currentTarget.value); }} onblur={(e) => { if (!e.currentTarget.value) e.currentTarget.value = String(value ?? ''); }} />
+									<button type="button" class="btn ghost small remove" onclick={() => set([...p, 'headers', header], null)}>{t.mcp.remove}</button>
+								</div>
+							{/each}
+							<div class="header-row">
+								<input class="input mono" aria-label={t.mcp.newHeaderName} placeholder="Authorization" value={draft.name} oninput={(e) => newHeaders[index] = { ...draft, name: e.currentTarget.value }} />
+								<input class="input mono" aria-label={t.mcp.newHeaderValue} placeholder={'Bearer ${TOKEN}'} value={draft.value} oninput={(e) => newHeaders[index] = { ...draft, value: e.currentTarget.value }} />
+								<button type="button" class="btn secondary small" onclick={() => addHeader(index)}>{t.mcp.addHeader}</button>
+							</div>
+							<span class="help">{t.mcp.varsHelp}</span>
+							{#each headerVars(index) as variable (variable)}
+								{@const secret = secrets.find((s) => s.name === variable)}
+								<div class="secret-row" data-secret={variable}>
+									<span class="mono">{variable}</span>
+									{#if secret?.env}
+										<span class="badge">{t.mcp.envCovered}</span>
+									{:else if secretForm?.name === variable}
+										<input class="input" type="password" aria-label={t.mcp.secretValue(variable)} autocomplete="off" value={secretForm.value} oninput={(e) => { if (secretForm) secretForm.value = e.currentTarget.value; }} onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveSecret(); } }} />
+										<button type="button" class="btn secondary small" disabled={!secretForm.value} onclick={saveSecret}>{t.mcp.save}</button>
+										<button type="button" class="btn ghost small" onclick={() => secretForm = null}>{t.mcp.cancel}</button>
+										{#if secretForm.error}<span class="field-error" role="alert">{secretForm.error}</span>{/if}
+									{:else}
+										<span class="help">{secret ? t.mcp.secretSet : t.mcp.secretMissing}</span>
+										<button type="button" class="btn ghost small" onclick={() => secretForm = { name: variable, value: '', error: '' }}>{secret ? t.mcp.replaceSecret : t.mcp.setSecret}</button>
+									{/if}
+								</div>
+							{/each}
+							{#if secretsError}<span class="field-error" role="alert">{secretsError}</span>{/if}
+						</div>
+					{/if}
+					<div class="mcp-test">
+						<button type="button" class="btn secondary small" disabled={!name || test?.running} onclick={() => testMcp(name)}>{test?.running ? t.mcp.testing : t.mcp.test}</button>
+						{#if test && !test.running}
+							{#if test.ok}<span class="help" role="status">{t.mcp.connected(test.transport ?? '')}</span>
+							{:else}<span class="field-error" role="alert">{test.error || t.mcp.failed}</span>{/if}
+						{/if}
+					</div>
+					{#if test?.ok}
+						<div class="tool-list">
+							{#each test.tools as tool (tool.name)}
+								{@const on = !chosen.length || chosen.includes(tool.name)}
+								{@const last = on && offered.filter((t) => !chosen.length || chosen.includes(t)).length === 1}
+								<div class="tool-row">
+									<label class="toggle"><input type="checkbox" data-mcp-tool={tool.name} checked={on} disabled={last} onchange={(e) => setMcpTool(index, offered, tool.name, e.currentTarget.checked)} /><span class="mono">{tool.name}</span></label>
+									<span class="tool-desc">{tool.description}</span>
+								</div>
+							{:else}<span class="empty">{t.mcp.noTools}</span>{/each}
+						</div>
+						{#if missing.length}
+							<div class="field-error" data-missing-tools>{t.mcp.missing} {#each missing as tool (tool)}<span class="mono">{tool}</span> <button type="button" class="btn ghost small" aria-label={t.mcp.removeTool(tool)} disabled={chosen.length === 1} onclick={() => set([...p, 'tools'], chosen.filter((name) => name !== tool))}>{t.mcp.remove}</button> {/each}</div>
+						{/if}
+					{/if}
 				</div>
 			{:else}<span class="empty">No MCP servers.</span>{/each}
 			<button type="button" class="btn secondary small add" onclick={() => add(['capabilities', 'mcp'], { name: '' })}>+ Add MCP server</button>
@@ -571,6 +728,13 @@
 	.field-error { font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 	.empty { color: var(--mu); font-size: 14px; }
 	.add { align-self: flex-start; }
+	.headers { display: grid; gap: 8px; }
+	.entry > .seg { justify-self: start; }
+	.header-row, .secret-row, .mcp-test { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+	.header-row .input { flex: 1; min-width: 140px; }
+	.header-name { flex: 1; min-width: 140px; overflow-wrap: anywhere; }
+	.secret-row .input { flex: 1; min-width: 160px; }
+	.badge { font-size: 12px; color: var(--mu); border: 1px solid var(--bd); border-radius: 999px; padding: 1px 8px; }
 	.override-add { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 	.override-add .field { flex: 1; }
 	h2 { font-size: 16px; line-height: 24px; }

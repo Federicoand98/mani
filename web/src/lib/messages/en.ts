@@ -457,6 +457,38 @@ export const en = {
 		unreachable: "mani isn't answering. Is mani web still running?",
 		required: (what: string) => `Enter the ${what}.`,
 		badUrl: 'Enter an address like http://localhost:11434.'
+	},
+	mcp: {
+		location: 'Server location',
+		local: 'Local',
+		remote: 'Remote',
+		risk: 'Risk',
+		risks: { none: 'None', network: 'Network', write: 'Write', execute: 'Execute' },
+		riskDefaultRemote: 'Default (network)',
+		riskDefaultLocal: 'Default (execute)',
+		headers: 'Headers',
+		headerValue: (name: string) => `Value of ${name}`,
+		newHeaderName: 'New header name',
+		newHeaderValue: 'New header value',
+		addHeader: '+ Add header',
+		remove: 'Remove',
+		varsHelp: 'Write ${NAME} to read a value from the environment or from a Secret.',
+		envCovered: 'covered by environment',
+		secretSet: 'Secret set',
+		secretMissing: 'No Secret with this name',
+		setSecret: 'Set secret',
+		replaceSecret: 'Replace secret',
+		secretValue: (name: string) => `Value of secret ${name}`,
+		save: 'Save',
+		cancel: 'Cancel',
+		secretsError: (error: string) => `Secrets: ${error}`,
+		test: 'Test connection',
+		testing: 'Testing…',
+		connected: (transport: string) => `Connected over ${transport}`,
+		failed: 'Connection failed.',
+		noTools: 'The server offers no tools.',
+		missing: 'Not offered by the server:',
+		removeTool: (name: string) => `Remove ${name}`
 	}
 };
 
