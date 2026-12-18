@@ -21,15 +21,46 @@ var buildAgent = app.Build
 // when the file or saved provider/runtime settings change. A replaced Runtime
 // is closed (with its MCP servers) only once no reply is using it.
 type agentRuntimes struct {
-	mu  sync.Mutex
-	m   map[string]*agentRT
-	gen int // bumped by invalidate: the daemons rebuild on the new settings
+	mu sync.Mutex
+	m  map[string]*agentRT
+	// failed keeps the last build error of each manifest, by file version:
+	// the Agents list shows it until that file changes or builds. Its own
+	// lock: mu is held during a build, which can hang on an MCP server.
+	fmu    sync.Mutex
+	failed map[string]startFailure
+	gen    int // bumped by invalidate: the daemons rebuild on the new settings
 }
 
 func (a *agentRuntimes) generation() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.gen
+}
+
+type startFailure struct{ version, msg string }
+
+// startError is the last build error of the agent at rel, if its file is
+// still the version that failed.
+func (a *agentRuntimes) startError(rel, v string) string {
+	a.fmu.Lock()
+	defer a.fmu.Unlock()
+	if f, ok := a.failed[rel]; ok && f.version == v {
+		return f.msg
+	}
+	return ""
+}
+
+func (a *agentRuntimes) setFailed(rel string, f *startFailure) {
+	a.fmu.Lock()
+	defer a.fmu.Unlock()
+	if f == nil {
+		delete(a.failed, rel)
+		return
+	}
+	if a.failed == nil {
+		a.failed = map[string]startFailure{}
+	}
+	a.failed[rel] = *f
 }
 
 type agentRT struct {
@@ -80,8 +111,13 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	spec.File = rel // the runs of this agent say which file it was
 	rt, err := buildAgent(ctx, spec)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the agent %s cannot start: %w", rel, err)
+		err = fmt.Errorf("the agent %s cannot start: %w", rel, err)
+		if ctx.Err() == nil { // not a console or daemon shutting down
+			a.setFailed(rel, &startFailure{v, err.Error()})
+		}
+		return nil, nil, err
 	}
+	a.setFailed(rel, nil)
 	// Conversations with an agent are saved with the others, in the folder.
 	if st, err := s.chats.sessions(); err == nil {
 		rt.WithSessionStore(conversationsOnly{st})
@@ -121,6 +157,9 @@ func (a *agentRuntimes) invalidate() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.gen++
+	a.fmu.Lock()
+	clear(a.failed)
+	a.fmu.Unlock()
 	for rel, e := range a.m {
 		e.stale = true
 		if e.refs == 0 {

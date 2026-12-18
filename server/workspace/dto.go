@@ -165,6 +165,9 @@ type AgentSummary struct {
 	Status      string   `json:"status"`   // "ok", "problems" or "invalid" (the YAML does not parse)
 	Problems    int      `json:"problems"`
 	UpdatedAt   string   `json:"updatedAt"`
+	// Why the agent's Runtime did not start the last time this version of the
+	// file was tried (an MCP server that does not answer, a provider), or "".
+	StartError string `json:"startError"`
 }
 
 type AgentList struct {

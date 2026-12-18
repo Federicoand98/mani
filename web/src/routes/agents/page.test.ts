@@ -14,7 +14,8 @@ const agents: AgentSummary[] = [
 		triggers: ['every 30m'],
 		status: 'ok',
 		problems: 0,
-		updatedAt: ''
+		updatedAt: '',
+		startError: ''
 	},
 	{
 		path: 'team/ops/watcher.yaml',
@@ -26,7 +27,8 @@ const agents: AgentSummary[] = [
 		triggers: [],
 		status: 'problems',
 		problems: 2,
-		updatedAt: ''
+		updatedAt: '',
+		startError: ''
 	},
 	{
 		path: 'broken.yaml',
@@ -38,7 +40,21 @@ const agents: AgentSummary[] = [
 		triggers: [],
 		status: 'invalid',
 		problems: 1,
-		updatedAt: ''
+		updatedAt: '',
+		startError: ''
+	},
+	{
+		path: 'a.yaml',
+		name: 'docs-helper',
+		description: '',
+		provider: 'ollama',
+		model: 'llama3',
+		tools: 0,
+		triggers: [],
+		status: 'ok',
+		problems: 0,
+		updatedAt: '',
+		startError: 'the agent a.yaml cannot start: mcp server "docs": connection refused'
 	}
 ];
 
@@ -127,4 +143,20 @@ it('the pencil opens the agent in the editor instead of renaming it', async () =
 	const pencil = row('digest')!.querySelector<HTMLAnchorElement>('a[aria-label="Edit digest"]');
 	expect(pencil?.getAttribute('href')).toBe('/agents/agents/digest.yaml');
 	expect(row('digest')!.querySelector('[aria-label^="Rename"]')).toBeNull();
+});
+
+it('marks an agent that cannot start with a badge that tells why, none otherwise (M7-7)', async () => {
+	await render();
+	const badge = [...row('docs-helper')!.querySelectorAll('.badge')].find((b) => b.textContent?.trim() === 'Cannot start');
+	expect(badge).toBeDefined();
+	const why = [
+		badge!.getAttribute('title'),
+		badge!.getAttribute('aria-description'),
+		...(badge!.getAttribute('aria-describedby') ?? '')
+			.split(' ')
+			.filter(Boolean)
+			.map((id) => document.getElementById(id)?.textContent)
+	].join(' ');
+	expect(why).toContain('mcp server "docs": connection refused');
+	for (const name of ['digest', 'watcher', 'broken']) expect(row(name)!.textContent).not.toContain('Cannot start');
 });

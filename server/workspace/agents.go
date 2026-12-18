@@ -109,7 +109,9 @@ func triggerText(t manifest.TriggerSpec) string {
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	out := AgentList{Agents: []AgentSummary{}}
 	err := s.eachManifest(func(rel, abs string, data []byte, mod time.Time) {
-		out.Agents = append(out.Agents, summarize(rel, data, filepath.Dir(abs), mod))
+		a := summarize(rel, data, filepath.Dir(abs), mod)
+		a.StartError = s.agents.startError(rel, version(data))
+		out.Agents = append(out.Agents, a)
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

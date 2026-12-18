@@ -171,6 +171,11 @@ export interface AgentSummary {
   status: string; // "ok", "problems" or "invalid" (the YAML does not parse)
   problems: number /* int */;
   updatedAt: string;
+  /**
+   * Why the agent's Runtime did not start the last time this version of the
+   * file was tried (an MCP server that does not answer, a provider), or "".
+   */
+  startError: string;
 }
 export interface AgentList {
   agents: AgentSummary[];

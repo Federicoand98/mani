@@ -95,11 +95,13 @@
 							<a class="name" href="/agents/{a.path}" title={a.path}>{a.name}</a>
 							{#if a.triggers.length}<span class="mu" role="img" aria-label={t.scheduled(a.triggers)} title={t.scheduled(a.triggers)}><Icon name="clock" size={14} /></span>{/if}
 							{#if a.description}<div class="cap desc">{a.description}</div>{/if}
+							{#if a.status === 'ok' && a.startError}<div class="cap start-error">{a.startError}</div>{/if}
 						</td>
 						<td class="cap mono">{a.model}</td>
 						<td>
 							{#if a.status === 'invalid'}<span class="badge error">{t.invalid}</span>
-							{:else if a.status !== 'ok'}<span class="badge warn">{t.problems(a.problems)}</span>{/if}
+							{:else if a.status !== 'ok'}<span class="badge warn">{t.problems(a.problems)}</span>
+							{:else if a.startError}<span class="badge error" title={a.startError}>{t.cannotStart}</span>{/if}
 						</td>
 						<td class="actions">
 							{#if action?.path === a.path}
@@ -156,6 +158,10 @@
 	.who > span {
 		margin-left: 6px;
 		vertical-align: -2px;
+	}
+	.start-error {
+		color: var(--er);
+		overflow-wrap: anywhere;
 	}
 	.desc {
 		white-space: nowrap;

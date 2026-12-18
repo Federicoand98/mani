@@ -178,7 +178,7 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 			Name: m.Name, Command: m.Command, Args: m.Args, URL: m.URL,
 			Headers: m.Headers, Tools: m.Tools, Risk: mcpRisk(m),
 		}); err != nil {
-			return nil, fmt.Errorf("build: mcp %q: %w", m.Name, err)
+			return nil, fmt.Errorf("build: %w", err) // the error names the server
 		}
 	}
 
