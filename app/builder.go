@@ -282,6 +282,16 @@ func buildQueue(spec manifest.SchedulerSpec) (scheduler.Queue, error) {
 	return scheduler.NewFileQueue(spec.Path, spec.MaxPending)
 }
 
+// QueueBackoff is the base wait of run.scheduler.retry, 30s when unset or
+// invalid (Problems reports an invalid one).
+func QueueBackoff(r manifest.RetrySpec) time.Duration {
+	d, err := time.ParseDuration(resolveRetry(r).Backoff)
+	if err != nil || d <= 0 {
+		return 30 * time.Second
+	}
+	return d
+}
+
 func resolveRetry(r manifest.RetrySpec) manifest.RetrySpec {
 	if r.MaxAttempts <= 0 {
 		r.MaxAttempts = 3

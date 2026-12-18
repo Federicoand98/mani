@@ -261,6 +261,7 @@ func TestDaemons_SavedSettingsReplaceTheDaemon(t *testing.T) {
 
 func TestDaemons_AFailedStartIsRetriedWithoutASave(t *testing.T) {
 	e := newAgentEnv(t)
+	clock := useFakeClock(t)
 	write(t, e.dir, "a.yaml", triggered("a", "1h"))
 	orig := buildAgent
 	t.Cleanup(func() { buildAgent = orig })
@@ -278,8 +279,65 @@ func TestDaemons_AFailedStartIsRetriedWithoutASave(t *testing.T) {
 		return ok && st.State == "error" && strings.Contains(st.Err, "provider down")
 	})
 	fail.Store(false)
+	clock.Add(30 * time.Second) // the default run.scheduler.retry.backoff
 	e.srv.daemons.scan()
 	eventually(t, "a active", activeWithNext(e, "a.yaml"))
+}
+
+// fakeClock replaces daemonNow for one test; Add moves it forward.
+type fakeClock struct{ ns atomic.Int64 }
+
+func (c *fakeClock) Add(d time.Duration) { c.ns.Add(int64(d)) }
+
+func useFakeClock(t *testing.T) *fakeClock {
+	c := &fakeClock{}
+	c.ns.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+	orig := daemonNow
+	daemonNow = func() time.Time { return time.Unix(0, c.ns.Load()) }
+	t.Cleanup(func() { daemonNow = orig })
+	return c
+}
+
+// M7-7: a Runtime that does not build (an MCP server down) is tried again
+// with the queue's backoff, doubling each time, and the error stays listed.
+func TestDaemons_AFailedStartWaitsForTheQueueBackoff(t *testing.T) {
+	e := newAgentEnv(t)
+	clock := useFakeClock(t)
+	write(t, e.dir, "a.yaml", triggered("a", "1h")+"  scheduler:\n    retry: { backoff: 1m }\n")
+	orig := buildAgent
+	t.Cleanup(func() { buildAgent = orig })
+	var builds atomic.Int32
+	buildAgent = func(context.Context, manifest.Spec) (*app.Runtime, error) {
+		builds.Add(1)
+		return nil, errors.New(`mcp server "docs": connection refused`)
+	}
+	scanSettled := func(want int32) {
+		t.Helper()
+		e.srv.daemons.scan()
+		e.srv.daemons.wg.Wait()
+		if got := builds.Load(); got != want {
+			t.Fatalf("builds = %d, want %d", got, want)
+		}
+	}
+	scanSettled(1)
+	scanSettled(1) // not due yet
+	clock.Add(59 * time.Second)
+	scanSettled(1)
+	clock.Add(time.Second) // 1m
+	scanSettled(2)
+	clock.Add(time.Minute) // the second wait is 2m
+	scanSettled(2)
+	clock.Add(time.Minute)
+	scanSettled(3)
+	// a save starts over: built at once, then the first wait again
+	write(t, e.dir, "a.yaml", triggered("a", "2h")+"  scheduler:\n    retry: { backoff: 1m }\n")
+	scanSettled(4)
+	clock.Add(time.Minute)
+	scanSettled(5)
+	st, ok := hostState(e, "a.yaml")
+	if !ok || st.State != "error" || !strings.Contains(st.Err, `mcp server "docs"`) {
+		t.Fatalf("status = %+v", st)
+	}
 }
 
 func TestDaemons_TriggerRunsAreNotConversations(t *testing.T) {

@@ -20,6 +20,9 @@ import (
 // daemonPoll is how often the folder is scanned for saved manifests (M6-5).
 const daemonPoll = 2 * time.Second
 
+// daemonNow is the clock of the start retries; tests replace it.
+var daemonNow = time.Now
+
 // daemonHost runs the trigger daemon of every agent of the folder with
 // run.triggers, not paused, whose lock this process holds (M6-5, M6-6). A
 // scan replaces a daemon when its file changes, draining the old one first.
@@ -44,7 +47,9 @@ type hosted struct {
 	queue   string                 // run.scheduler.path as written; "" in memory
 	state   string                 // active, paused, locked, error
 	err     string
-	retry   bool // an error from outside the file (provider, MCP server): the next scan tries again
+	retry   bool // an error from outside the file (provider, MCP server): tried again at retryAt
+	fails   int  // failed starts in a row of this version, for the backoff (M7-7)
+	retryAt time.Time
 	d       *app.Daemon
 	halt    func(drain bool) // stops d and releases its Runtime and lock; nil without d
 	busy    bool             // being replaced: scans leave it alone
@@ -118,14 +123,19 @@ func (h *daemonHost) reconcile(rel, abs string, data []byte, gen int, paused boo
 	}
 	h.mu.Lock()
 	e := h.m[rel]
+	unchanged := e != nil && e.version == v && e.gen == gen && e.paused == paused
 	if h.ctx.Err() != nil || e != nil && (e.busy ||
-		e.version == v && e.gen == gen && e.paused == paused && e.state != "locked" && !e.retry) {
+		unchanged && e.state != "locked" && (!e.retry || daemonNow().Before(e.retryAt))) {
 		h.mu.Unlock()
 		return
 	}
 	if e == nil {
 		e = &hosted{}
 		h.m[rel] = e
+	}
+	fails := 0 // a save, new settings or a pause start the backoff over
+	if unchanged && e.retry {
+		fails = e.fails
 	}
 	e.busy = true
 	old := e.halt
@@ -137,7 +147,7 @@ func (h *daemonHost) reconcile(rel, abs string, data []byte, gen int, paused boo
 		if old != nil {
 			old(true)
 		}
-		next := h.start(rel, abs, data, v, gen, paused)
+		next := h.start(rel, abs, data, v, gen, paused, fails)
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if next == nil {
@@ -148,8 +158,9 @@ func (h *daemonHost) reconcile(rel, abs string, data []byte, gen int, paused boo
 	}()
 }
 
-// start builds the daemon of rel; nil when the agent has no triggers (or no file).
-func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paused bool) *hosted {
+// start builds the daemon of rel; nil when the agent has no triggers (or no
+// file). fails counts the starts of this version that already failed.
+func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paused bool, fails int) *hosted {
 	if data == nil || h.ctx.Err() != nil {
 		return nil
 	}
@@ -202,20 +213,27 @@ func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paus
 	}
 	// ponytail: acquireAgent reads the file again; a save between the two
 	// reads mixes versions until the next scan, which sees the new content.
+	// M7-7: a provider or MCP server that does not answer is tried again
+	// with the queue's backoff: base, base*2, base*4...
+	retry := func(err error) *hosted {
+		e.retry, e.fails = true, fails+1
+		// ponytail: the wait stops doubling at base*64 (32m by default), never
+		// over a day, and the start is tried forever; give up after N if asked.
+		wait := min(app.QueueBackoff(spec.Run.Scheduler.Retry), 24*time.Hour) << min(fails, 6)
+		e.retryAt = daemonNow().Add(min(wait, 24*time.Hour))
+		slog.Warn("[web]: agent daemon did not start, retrying", "agent", rel, "at", e.retryAt, "err", err)
+		return fail("error", err.Error())
+	}
 	rt, release, err := h.s.acquireAgent(h.ctx, rel)
 	if err != nil {
 		unlock()
-		// ponytail: retried every scan, no backoff; add one if a down
-		// provider or MCP server makes the 2 s rebuilds costly.
-		e.retry = true
-		return fail("error", err.Error())
+		return retry(err)
 	}
 	d, err := app.BuildDaemon(rt, spec, app.WithApprovals(h.approvals))
 	if err != nil {
 		release()
 		unlock()
-		e.retry = true
-		return fail("error", err.Error())
+		return retry(err)
 	}
 
 	ctx, cancel := context.WithCancel(h.ctx)
