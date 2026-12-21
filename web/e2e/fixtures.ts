@@ -1,7 +1,8 @@
 import { test as base } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createHash, randomBytes } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 
@@ -12,6 +13,7 @@ export type Mani = {
 	link: string; // the one-time sign-in link mani printed
 	ollama: string; // a fake Ollama with two models
 	mcp: string; // a fake remote MCP server (Streamable HTTP) at /mcp
+	oauth: string; // a fake remote MCP server that wants OAuth, at /mcp
 	home: string; // where config.json and auth.json live for this test
 };
 
@@ -105,16 +107,48 @@ function fakeOllama(): Promise<Server> {
 	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
 }
 
-// A fake remote MCP server: Streamable HTTP with plain JSON answers, no
-// sessions, 405 on the optional GET stream. It wants "Authorization: Bearer
-// s3cret" (401 otherwise) and offers two tools; "search" answers "found: <query>".
-// /__auth returns every Authorization header it saw.
+const mcpTools = [
+	{ name: 'search', description: 'Search the docs', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
+	{ name: 'fetch_page', description: 'Fetch one docs page', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }
+];
+
+// answerMCP answers one JSON-RPC message of Streamable HTTP with plain JSON, no
+// sessions: two tools, and "search" answers "found: <query>".
+function answerMCP(req: IncomingMessage, res: ServerResponse) {
+	let body = '';
+	req.on('data', (d) => (body += d));
+	req.on('end', () => {
+		let msg;
+		try {
+			msg = JSON.parse(body);
+		} catch {
+			res.statusCode = 400;
+			res.end('bad json');
+			return;
+		}
+		if (msg.id === undefined) {
+			res.statusCode = 202; // a notification
+			res.end();
+			return;
+		}
+		const result =
+			msg.method === 'initialize'
+				? { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake-docs', version: '1.0.0' } }
+				: msg.method === 'tools/list'
+					? { tools: mcpTools }
+					: msg.method === 'tools/call'
+						? { content: [{ type: 'text', text: 'found: ' + msg.params?.arguments?.query }] }
+						: undefined;
+		res.setHeader('Content-Type', 'application/json');
+		res.end(JSON.stringify(result ? { jsonrpc: '2.0', id: msg.id, result } : { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } }));
+	});
+}
+
+// A fake remote MCP server: 405 on the optional GET stream. It wants
+// "Authorization: Bearer s3cret" (401 otherwise). /__auth returns every
+// Authorization header it saw.
 function fakeMCP(): Promise<Server> {
 	const auth: string[] = [];
-	const tools = [
-		{ name: 'search', description: 'Search the docs', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } },
-		{ name: 'fetch_page', description: 'Fetch one docs page', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }
-	];
 	const s = createServer((req, res) => {
 		if (req.url === '/__auth') {
 			res.setHeader('Content-Type', 'application/json');
@@ -132,33 +166,106 @@ function fakeMCP(): Promise<Server> {
 			res.end('unauthorized');
 			return;
 		}
-		let body = '';
-		req.on('data', (d) => (body += d));
-		req.on('end', () => {
-			let msg;
-			try {
-				msg = JSON.parse(body);
-			} catch {
-				res.statusCode = 400;
-				res.end('bad json');
-				return;
+		answerMCP(req, res);
+	});
+	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
+}
+
+// A fake remote MCP server that wants OAuth, and its auth server, on one origin.
+// /mcp answers 401 with a challenge until it gets a token /token gave out. The
+// auth server offers Dynamic Client Registration ("dcr-client"); POST /__no-dcr
+// turns it off, and then only the manual client "manual-client" with secret
+// "manual-secret" is known. /authorize signs in at once: it redirects back with
+// a code, bound to the PKCE challenge, logging the redirect and the resource. /__log returns what happened, in order.
+function fakeOAuthMCP(): Promise<Server> {
+	let dcr = true;
+	const log: string[] = [];
+	const codes = new Map<string, { client: string; challenge: string; redirect: string }>();
+	const tokens = new Set<string>();
+	const s = createServer((req, res) => {
+		const origin = `http://${req.headers.host}`;
+		const url = new URL(req.url ?? '/', origin);
+		const json = (status: number, v: unknown) => {
+			res.statusCode = status;
+			res.setHeader('Content-Type', 'application/json');
+			res.end(JSON.stringify(v));
+		};
+		const form = (then: (f: URLSearchParams) => void) => {
+			let body = '';
+			req.on('data', (d) => (body += d));
+			req.on('end', () => then(new URLSearchParams(body)));
+		};
+		switch (url.pathname) {
+			case '/__log':
+				return json(200, log);
+			case '/__no-dcr':
+				dcr = false;
+				return json(200, {});
+			case '/mcp': {
+				const token = req.headers.authorization?.replace(/^Bearer /, '') ?? '';
+				if (!tokens.has(token)) {
+					res.statusCode = 401;
+					res.setHeader('WWW-Authenticate', `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`);
+					res.end('unauthorized');
+					return;
+				}
+				if (req.method !== 'POST') {
+					res.statusCode = 405;
+					res.end();
+					return;
+				}
+				return answerMCP(req, res);
 			}
-			if (msg.id === undefined) {
-				res.statusCode = 202; // a notification
+			case '/.well-known/oauth-protected-resource/mcp':
+				return json(200, { resource: origin + '/mcp', authorization_servers: [origin] });
+			case '/.well-known/oauth-authorization-server':
+				return json(200, {
+					issuer: origin,
+					authorization_endpoint: origin + '/authorize',
+					token_endpoint: origin + '/token',
+					response_types_supported: ['code'],
+					code_challenge_methods_supported: ['S256'],
+					...(dcr ? { registration_endpoint: origin + '/register' } : {})
+				});
+			case '/register':
+				if (!dcr || req.method !== 'POST') return json(404, {});
+				log.push('register');
+				return json(201, { client_id: 'dcr-client' });
+			case '/authorize': {
+				const p = url.searchParams;
+				const client = p.get('client_id') ?? '';
+				if (!['dcr-client', 'manual-client'].includes(client) || p.get('code_challenge_method') !== 'S256') return json(400, { error: 'invalid_request' });
+				const code = 'code-' + randomBytes(8).toString('hex');
+				codes.set(code, { client, challenge: p.get('code_challenge') ?? '', redirect: p.get('redirect_uri') ?? '' });
+				log.push(`authorize ${client} ${p.get('redirect_uri')} ${p.get('resource')}`);
+				const back = new URL(p.get('redirect_uri') ?? '');
+				back.searchParams.set('code', code);
+				back.searchParams.set('state', p.get('state') ?? '');
+				res.statusCode = 302;
+				res.setHeader('Location', back.toString());
 				res.end();
 				return;
 			}
-			const result =
-				msg.method === 'initialize'
-					? { protocolVersion: msg.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'fake-docs', version: '1.0.0' } }
-					: msg.method === 'tools/list'
-						? { tools }
-						: msg.method === 'tools/call'
-							? { content: [{ type: 'text', text: 'found: ' + msg.params?.arguments?.query }] }
-							: undefined;
-			res.setHeader('Content-Type', 'application/json');
-			res.end(JSON.stringify(result ? { jsonrpc: '2.0', id: msg.id, result } : { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } }));
-		});
+			case '/token':
+				return form((f) => {
+					const basic = Buffer.from((req.headers.authorization ?? '').replace(/^Basic /, ''), 'base64').toString().split(':');
+					const client = f.get('client_id') ?? decodeURIComponent(basic[0] ?? '');
+					const secret = f.get('client_secret') ?? decodeURIComponent(basic[1] ?? '');
+					const c = codes.get(f.get('code') ?? '');
+					codes.delete(f.get('code') ?? '');
+					const pkce = createHash('sha256').update(f.get('code_verifier') ?? '').digest('base64url');
+					if (!c || c.client !== client || c.challenge !== pkce || c.redirect !== f.get('redirect_uri') || (client === 'manual-client' && secret !== 'manual-secret')) {
+						log.push('token refused');
+						return json(400, { error: 'invalid_grant' });
+					}
+					const token = 'tok-' + randomBytes(8).toString('hex');
+					tokens.add(token);
+					log.push('token ' + client);
+					json(200, { access_token: token, token_type: 'Bearer', refresh_token: 'refresh-' + token, expires_in: 3600 });
+				});
+		}
+		res.statusCode = 404;
+		res.end();
 	});
 	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
 }
@@ -170,6 +277,7 @@ export const test = base.extend<{ mani: Mani }>({
 		const home = mkdtempSync(join(root, 'mani-e2e-'));
 		const ollama = await fakeOllama();
 		const mcp = await fakeMCP();
+		const oauth = await fakeOAuthMCP();
 		// Port 0: the kernel picks a free port, so parallel workers never collide;
 		// mani prints the address it got, and the link below carries it.
 		const proc = spawn(BIN, ['web', '--no-open', '--addr', '127.0.0.1:0', '--dir', home], {
@@ -191,11 +299,13 @@ export const test = base.extend<{ mani: Mani }>({
 			link,
 			ollama: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`,
 			mcp: `http://127.0.0.1:${(mcp.address() as AddressInfo).port}/mcp`,
+			oauth: `http://127.0.0.1:${(oauth.address() as AddressInfo).port}/mcp`,
 			home
 		});
 		proc.kill();
 		ollama.close();
 		mcp.close();
+		oauth.close();
 		rmSync(home, { recursive: true, force: true });
 	}
 });
