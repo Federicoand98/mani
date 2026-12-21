@@ -32,6 +32,12 @@ library.
 - **`capabilities.mcp` is validated,** each problem with its line: `name` required and unique,
   exactly one of `command` and `url`, `url` http(s), `headers` only with `url`, `args` only with
   `command`, `risk` in the enum, no empty name in `tools`.
+- **MCP servers in the console.** The workbench's Tools - MCP tab sets a server local or remote,
+  its headers and risk level, and **Test connection** lists the server's tools with checkboxes that
+  write `tools:`. A server that wants OAuth shows **Connect** (`POST /api/mcp/test`,
+  `/api/mcp/connect`, callback on `/oauth/callback`). **Settings - Secrets** sets, replaces and
+  removes Secrets (`/api/secrets`); a value never leaves the server. Home, Schedules and Agents say
+  which agent cannot start, or needs sign-in, and why.
 - **A trigger daemon that cannot start retries with the queue backoff** (`run.scheduler.retry.backoff`,
   doubling, capped) instead of every two seconds; Schedules keeps the error meanwhile.
 

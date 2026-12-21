@@ -181,6 +181,18 @@ real, with approvals in the conversation, but its history and journal are not sa
 editing settings, **Apply changes** explicitly starts a fresh trial; it is unavailable while
 the current turn is active. Stop or finish that turn first.
 
+**Tools - MCP** lists the agent's MCP servers. Each is Local (`command`) or Remote (`url`), with
+its risk level and, for a remote one, its headers. A `${NAME}` in a header value shows whether the
+environment covers it, or offers **Set secret**, which stores the value in `auth.json` and never
+writes it into the manifest. **Test connection** shows the transport and the server's tools; the
+checkboxes write `tools:`, and ticking them all removes the key. A server that wants OAuth shows
+**Connect**: the sign-in page opens in another tab, the redirect comes back to the console, and the
+token is saved for every agent that uses that `url`. A server without dynamic registration asks
+for a Client ID (and secret) first.
+
+**Settings - Secrets** lists the names of the Secrets in `auth.json`, marks those the environment
+covers, and adds, replaces or removes them. A value never comes back to the browser.
+
 **Workspace folder - Browse** opens the operating system's native directory selector on the
 machine running mani. It can select outside `--dir`, subject to OS permissions; file tools are
 then confined to the selected workspace. The separate manifest destination under File remains
@@ -213,7 +225,7 @@ when it is denied as expired. To allow a tool for good, change the policy (**Edi
 count of waiting requests shows on Approvals in the sidebar and in the tab title. Waiting requests
 are kept in `<dir>/.mani/approvals/`: if `mani web` stops, they expire when that agent's triggers start
 again in `mani web`, and their task fails instead of running again, so no tool call is repeated. **Home** shows what is waiting
-for you and the next starts.
+for you, an agent that needs sign-in to an MCP server included, and the next starts.
 
 ## `mani init`
 
