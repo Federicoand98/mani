@@ -361,16 +361,20 @@ func mapTools(tools []core.ToolDefinition) []oaiTool {
 		for name, p := range t.InputSchema.Properties {
 			props[name] = toOaiProp(p)
 		}
+		var params any = oaiParameters{
+			Type:       t.InputSchema.Type,
+			Properties: props,
+			Required:   t.InputSchema.Required,
+		}
+		if t.InputSchema.Raw != nil {
+			params = t.InputSchema.Raw
+		}
 		result[i] = oaiTool{
 			Type: "function",
 			Function: oaiToolFn{
 				Name:        t.Name,
 				Description: t.Description,
-				Parameters: oaiParameters{
-					Type:       t.InputSchema.Type,
-					Properties: props,
-					Required:   t.InputSchema.Required,
-				},
+				Parameters:  params,
 			},
 		}
 	}

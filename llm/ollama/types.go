@@ -94,9 +94,9 @@ type ollamaTool struct {
 }
 
 type ollamaToolFunction struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Parameters  ollamaParameters `json:"parameters"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"` // ollamaParameters, or the raw JSON Schema
 }
 
 // ollamaParameters rispecchia tool.InputSchema ma con il tag "parameters"

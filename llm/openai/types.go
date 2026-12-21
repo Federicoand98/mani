@@ -24,9 +24,9 @@ type oaiTool struct {
 }
 
 type oaiToolFn struct {
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Parameters  oaiParameters `json:"parameters"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"` // oaiParameters, or the raw JSON Schema
 }
 
 type oaiParameters struct {

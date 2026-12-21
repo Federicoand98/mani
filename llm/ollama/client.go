@@ -292,16 +292,20 @@ func mapToolsToOllama(tools []core.ToolDefinition) []ollamaTool {
 		for name, p := range t.InputSchema.Properties {
 			props[name] = toOllamaProp(p)
 		}
+		var params any = ollamaParameters{
+			Type:       t.InputSchema.Type,
+			Properties: props,
+			Required:   t.InputSchema.Required,
+		}
+		if t.InputSchema.Raw != nil {
+			params = t.InputSchema.Raw
+		}
 		result[i] = ollamaTool{
 			Type: "function",
 			Function: ollamaToolFunction{
 				Name:        t.Name,
 				Description: t.Description,
-				Parameters: ollamaParameters{
-					Type:       t.InputSchema.Type,
-					Properties: props,
-					Required:   t.InputSchema.Required,
-				},
+				Parameters:  params,
 			},
 		}
 	}

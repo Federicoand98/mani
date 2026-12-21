@@ -25,6 +25,8 @@ type InputSchema struct {
 	Type       string                    `json:"type"`
 	Properties map[string]PropertySchema `json:"properties,omitempty"`
 	Required   []string                  `json:"required,omitempty"`
+	// Raw is the schema as an MCP server gave it; see core.ToolInputSchema.Raw.
+	Raw json.RawMessage `json:"-" yaml:"-"`
 }
 
 type PropertySchema struct {

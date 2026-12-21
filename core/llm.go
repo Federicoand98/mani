@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 )
 
@@ -60,6 +61,10 @@ type ToolInputSchema struct {
 	Type       string
 	Properties map[string]ToolProperty
 	Required   []string
+	// Raw, when set, is the tool's JSON Schema as its source gave it (an MCP server):
+	// adapters send it as is, because the typed fields above cannot hold anyOf, $ref
+	// and the rest. The typed fields stay for mani's own reading of the schema.
+	Raw json.RawMessage
 }
 
 type ToolProperty struct {

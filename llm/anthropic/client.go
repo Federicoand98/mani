@@ -142,14 +142,18 @@ func mapTools(tools []core.ToolDefinition) []antTool {
 	}
 	result := make([]antTool, len(tools))
 	for i, t := range tools {
+		var schema any = antToolSchema{
+			Type:       t.InputSchema.Type,
+			Properties: mapProps(t.InputSchema.Properties),
+			Required:   t.InputSchema.Required,
+		}
+		if t.InputSchema.Raw != nil {
+			schema = t.InputSchema.Raw
+		}
 		result[i] = antTool{
 			Name:        t.Name,
 			Description: t.Description,
-			InputSchema: antToolSchema{
-				Type:       t.InputSchema.Type,
-				Properties: mapProps(t.InputSchema.Properties),
-				Required:   t.InputSchema.Required,
-			},
+			InputSchema: schema,
 		}
 	}
 	return result
