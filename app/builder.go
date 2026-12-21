@@ -21,11 +21,12 @@ import (
 type DaemonOption func(*daemonOptions)
 
 type daemonOptions struct {
-	insecure bool
+	insecure  bool
+	approvals *Approvals
 }
 
 // Build builds a new Runtime from the given manifest.Spec.
-func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
+func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 	base, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("build: config: %w", err)
@@ -39,6 +40,11 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	}
 
 	rt := NewFromConfig(cfg)
+	defer func() {
+		if err != nil {
+			rt.Close() // MCP sessions already connected
+		}
+	}()
 
 	if err := rt.ClientErr(); err != nil {
 		return nil, fmt.Errorf("[builder]: identity.provider %q: %w", spec.Identity.Provider, err)
@@ -70,7 +76,7 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		toolTimeout = d
 	}
 
-	for _, ref := range spec.Capabilities.Tools {
+	for i, ref := range spec.Capabilities.Tools {
 		t, err := buildToolRef(ref, deps)
 		if err != nil {
 			return nil, fmt.Errorf("build: tool %q: %w", ref.Name, err)
@@ -78,12 +84,13 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		if toolTimeout > 0 {
 			t = withToolTimeout(t, toolTimeout)
 		}
-		rt.WithTool(t)
+		if err := rt.addTool(t, fmt.Sprintf("capabilities.tools[%d]", i)); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
 	}
 
 	// 2. policy
-	rt.permission = NewPermissionManager()
-	rt.agent.AddPreToolUseHook(manifestPolicyHook(spec.Policy.Tools, rt.permission, rt))
+	registerToolsPolicy(rt, spec.Policy.Tools)
 
 	// 3. output schema (terminal tool `respond`)
 	sysPrompt := spec.Identity.Prompt
@@ -93,9 +100,12 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 			Description: "Return the final result according to the schema. Use this tool once, only at the end.",
 			InputSchema: spec.Output.Schema,
 		}
-		rt.WithTool(tool.New(schema, core.RiskNone, func(context.Context, map[string]any) (string, error) {
+		respond := tool.New(schema, core.RiskNone, func(context.Context, map[string]any) (string, error) {
 			return "", nil
-		}))
+		})
+		if err := rt.addTool(respond, "output.schema"); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
 		rt.agent.SetFinalTool("respond")
 		sysPrompt += "\n\nThis agent has an output schema: finish ALWAYS using the `respond` tool with an object matching the schema. Do not respond with plain text."
 	}
@@ -105,21 +115,38 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 		RegisterTracing(rt)
 	}
 
+	// The journal's tool results are attached at the end, after the redaction
+	// and truncation hooks: what it keeps is what the model saw.
+	// Who runs: the journal records it, and parked approvals carry it (and Recover
+	// keys on it) with or without a journal.
+	rt.agentInfo = journal.Agent{Name: spec.Identity.Name, Manifest: spec.File, Provider: cfg.Provider, Model: cfg.ActiveModel()}
+	var j journal.Journal
 	if spec.Observability.Journal.Enabled {
-		j, err := buildJournal(spec.Observability.Journal)
+		j, err = buildJournal(spec.Observability.Journal)
 		if err != nil {
 			return nil, fmt.Errorf("build: journal: %w", err)
 		}
-		RegisterJournal(rt, j)
+		rt.journal = j
+		rt.govern(func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
+		rt.limitsInfo = journal.Limits{MaxTokens: spec.Limits.MaxTokens, MaxToolCalls: spec.Limits.MaxToolCalls,
+			MaxIterations: cfg.MaxIterations, MaxDuration: spec.Limits.MaxDuration}
 	}
 
 	// 2. context
+	rt.declaredWindow = spec.Context.Window
 	if spec.Context.Inject {
 		registerContextInjectionWith(rt, sysPrompt, ws)
 	}
 
 	if spec.Context.Compaction.Enabled {
-		RegisterTrimCompaction(rt, spec.Context.Compaction.Keep)
+		if spec.Context.Compaction.Mode != "summary" {
+			RegisterTrimCompaction(rt, spec.Context.Compaction.Keep)
+		}
+	}
+	if spec.Context.Compaction.Mode == "summary" {
+		if err := RegisterContextManagement(rt, spec.Context.Compaction.Enabled, spec.Context.Compaction.KeepTurns, spec.Context.Window); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
 	}
 
 	// 3. policy
@@ -129,6 +156,12 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 
 	if len(spec.Policy.Network.Allow) > 0 || len(spec.Policy.Network.Deny) > 0 {
 		RegisterNetworkPolicy(rt, spec.Policy.Network)
+	}
+
+	// After the redaction rules: see RegisterToolOutputTruncation.
+	RegisterToolOutputTruncation(rt, DefaultToolOutputLimit)
+	if j != nil {
+		rt.govern(func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
 	}
 
 	// 4. limits
@@ -143,17 +176,39 @@ func Build(ctx context.Context, spec manifest.Spec) (*Runtime, error) {
 	for _, m := range spec.Capabilities.MCP {
 		if err := rt.AddMCPServer(ctx, mcp.ServerSpec{
 			Name: m.Name, Command: m.Command, Args: m.Args, URL: m.URL,
+			Headers: m.Headers, Tools: m.Tools, Risk: mcpRisk(m),
 		}); err != nil {
-			return nil, fmt.Errorf("build: mcp %q: %w", m.Name, err)
+			return nil, fmt.Errorf("build: %w", err) // the error names the server
 		}
 	}
 
 	return rt, nil
 }
 
+// mcpRisk is the risk of every tool of an MCP server: the declared one, else
+// network for a remote server and execute for a local process (M7-6).
+func mcpRisk(m manifest.MCPSpec) core.RiskLevel {
+	switch {
+	case m.Risk != "":
+		return m.Risk.Core()
+	case m.URL != "":
+		return core.RiskNetwork
+	default:
+		return core.RiskExecute
+	}
+}
+
 func AllowInsecureWebhook() DaemonOption {
 	return func(o *daemonOptions) {
 		o.insecure = true
+	}
+}
+
+// WithApprovals parks the asks of unattended runs in a until someone decides
+// or run.approval_timeout passes. Without it they are DenyUnattended.
+func WithApprovals(a *Approvals) DaemonOption {
+	return func(o *daemonOptions) {
+		o.approvals = a
 	}
 }
 
@@ -170,6 +225,8 @@ func BuildDaemon(rt *Runtime, spec manifest.Spec, opts ...DaemonOption) (*Daemon
 
 	d := NewTrigger(rt, q)
 	d.concurrency = spec.Run.Scheduler.Concurrency
+	d.approvals = o.approvals
+	d.approvalWait = spec.Run.ApprovalWait()
 
 	// il backoff arriva dal YAML come stringa: qui lo parsiamo una volta sola
 	r := resolveRetry(spec.Run.Scheduler.Retry)
@@ -186,7 +243,7 @@ func BuildDaemon(rt *Runtime, spec manifest.Spec, opts ...DaemonOption) (*Daemon
 	}
 
 	for _, t := range spec.Run.Triggers {
-		id := triggerID(t)
+		id := TriggerID(t)
 		switch t.Type {
 		case "every":
 			dur, err := time.ParseDuration(t.Every)
@@ -225,6 +282,16 @@ func buildQueue(spec manifest.SchedulerSpec) (scheduler.Queue, error) {
 	return scheduler.NewFileQueue(spec.Path, spec.MaxPending)
 }
 
+// QueueBackoff is the base wait of run.scheduler.retry, 30s when unset or
+// invalid (Problems reports an invalid one).
+func QueueBackoff(r manifest.RetrySpec) time.Duration {
+	d, err := time.ParseDuration(resolveRetry(r).Backoff)
+	if err != nil || d <= 0 {
+		return 30 * time.Second
+	}
+	return d
+}
+
 func resolveRetry(r manifest.RetrySpec) manifest.RetrySpec {
 	if r.MaxAttempts <= 0 {
 		r.MaxAttempts = 3
@@ -238,6 +305,10 @@ func resolveRetry(r manifest.RetrySpec) manifest.RetrySpec {
 // mergeConfig merges spec > base config.
 func mergeConfig(base config.Config, spec manifest.Spec) config.Config {
 	c := base
+	c.Providers = make(map[string]config.ProviderConfig, len(base.Providers))
+	for name, pc := range base.Providers {
+		c.Providers[name] = pc
+	}
 	if spec.Identity.Provider != "" {
 		c.Provider = spec.Identity.Provider
 	}
@@ -250,7 +321,18 @@ func mergeConfig(base config.Config, spec manifest.Spec) config.Config {
 	if spec.Limits.MaxIterations != 0 {
 		c.MaxIterations = spec.Limits.MaxIterations
 	}
+	if spec.Limits.MaxOutputTokens != 0 {
+		c.MaxOutputTokens = spec.Limits.MaxOutputTokens
+	}
 	return c
+}
+
+// registerToolsPolicy installs policy.tools: allow, ask or deny per tool name.
+func registerToolsPolicy(rt *Runtime, policy map[string]manifest.RiskPolicy) {
+	rt.permission = NewPermissionManager()
+	rt.permission.record = rt.recordPermission
+	mgr := rt.permission // children share the parent's manager: one AllowAlways, one journal
+	rt.govern(func(a *core.Agent) { a.AddPreToolUseHook(manifestPolicyHook(policy, mgr, rt)) })
 }
 
 func manifestPolicyHook(policy map[string]manifest.RiskPolicy, mgr *PermissionManager, rt *Runtime) core.PreToolUseHook {

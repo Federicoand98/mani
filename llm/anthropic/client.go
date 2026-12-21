@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,6 +46,9 @@ func (c *Client) Send(ctx context.Context, msgs []core.Message, tools []core.Too
 		MaxTokens: defaultMaxTokens,
 		Stream:    true,
 	}
+	if n := core.TokenLimitsFrom(ctx).OutputTokens; n > 0 {
+		body.MaxTokens = n
+	}
 	raw, _ := json.Marshal(body)
 
 	req, _ := http.NewRequestWithContext(ctx, "POST", c.cfg.BaseURL+"/v1/messages", bytes.NewReader(raw))
@@ -59,7 +63,14 @@ func (c *Client) Send(ctx context.Context, msgs []core.Message, tools []core.Too
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(resp.Body)
-		return core.LLMResponse{}, fmt.Errorf("anthropic: HTTP %d: %s", resp.StatusCode, b)
+		var failure struct {
+			Error struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		overflow := json.Unmarshal(b, &failure) == nil && failure.Error.Type == "invalid_request_error" && strings.HasPrefix(strings.ToLower(failure.Error.Message), "prompt is too long:")
+		return core.LLMResponse{}, &core.ProviderError{Provider: "anthropic", StatusCode: resp.StatusCode, Body: string(b), RetryAfter: resp.Header.Get("Retry-After"), ContextOverflow: overflow}
 	}
 	return c.readSSE(resp.Body, h)
 }
@@ -81,8 +92,13 @@ func mapMessages(msgs []core.Message) (string, []antMessage) {
 		case core.RoleUser:
 			var blocks []antContent
 			for _, b := range msg.Content {
-				if tb, ok := b.(core.TextBlock); ok {
-					blocks = append(blocks, antContent{Type: "text", Text: tb.Text})
+				switch bc := b.(type) {
+				case core.TextBlock:
+					blocks = append(blocks, antContent{Type: "text", Text: bc.Text})
+				case core.ImageBlock:
+					blocks = append(blocks, antContent{Type: "image", Source: &antSource{
+						Type: "base64", MediaType: bc.MediaType, Data: base64.StdEncoding.EncodeToString(bc.Data),
+					}})
 				}
 			}
 			out = append(out, antMessage{Role: "user", Content: blocks})
@@ -126,14 +142,18 @@ func mapTools(tools []core.ToolDefinition) []antTool {
 	}
 	result := make([]antTool, len(tools))
 	for i, t := range tools {
+		var schema any = antToolSchema{
+			Type:       t.InputSchema.Type,
+			Properties: mapProps(t.InputSchema.Properties),
+			Required:   t.InputSchema.Required,
+		}
+		if t.InputSchema.Raw != nil {
+			schema = t.InputSchema.Raw
+		}
 		result[i] = antTool{
 			Name:        t.Name,
 			Description: t.Description,
-			InputSchema: antToolSchema{
-				Type:       t.InputSchema.Type,
-				Properties: mapProps(t.InputSchema.Properties),
-				Required:   t.InputSchema.Required,
-			},
+			InputSchema: schema,
 		}
 	}
 	return result
@@ -249,7 +269,9 @@ func (c *Client) readSSE(body io.Reader, h core.TokenHandler) (core.LLMResponse,
 			}
 			switch ev.Delta.Type {
 			case "text_delta":
-				h(ev.Delta.Text, false)
+				if h != nil {
+					h(ev.Delta.Text, false)
+				}
 				text.WriteString(ev.Delta.Text)
 			case "input_json_delta":
 				curToolJSON.WriteString(ev.Delta.PartialJSON)

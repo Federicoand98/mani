@@ -10,6 +10,7 @@ mani run --config         one task, the trigger daemon, or a flow
 mani batch --config       one agent over a JSONL file of tasks
 mani serve --config       expose the agent over HTTP and WebSocket
 mani mcp --config         expose the agent to MCP clients over stdio
+mani web                  open the browser console on a folder
 mani init                 scaffold a commented agent.yaml
 mani validate --config    check a manifest or a flow without running it
 mani runs --config        list past runs, or replay one as a timeline
@@ -24,7 +25,7 @@ progress, warnings, the summary of a batch, logs. A run can be piped into `jq` w
 anything out, and `mani mcp` can speak JSON-RPC on stdout without a stray log line breaking the
 client.
 
-Logs are quiet by default for `run` and `batch`, go to stderr for `serve` and `mcp`, and go to
+Logs are quiet by default for `run`, `batch` and `web`, go to stderr for `serve` and `mcp`, and go to
 `~/.config/mani/mani.log` for the chat. `--verbose` moves them to stderr.
 
 ## Exit codes
@@ -69,6 +70,11 @@ mani run --config letters.flow.yaml --out runs/ --set busta=12   # a pipeline
 
 Permission requests are denied automatically in headless mode. Nobody is there to answer, and a
 run that hangs waiting for a human is worse than one that stops.
+
+The trigger daemon takes a lock in `.mani/locks/` next to the manifest, and one on a durable
+queue (`run.scheduler.path`): a second mani process on the same agent, or on the same queue,
+exits with the first one's PID. If the daemon loses its lock (the file is removed, or taken over
+after a long suspend), it stops and `mani run` exits `1`.
 
 ## `mani batch`
 
@@ -122,6 +128,105 @@ claude mcp add reviewer -- mani mcp --config /absolute/path/to/reviewer.yaml
 Under `mani mcp` the name is required and must match `^[a-zA-Z0-9_-]{1,64}$`, which is stricter
 than MCP itself: clients pass tool names to model APIs that refuse anything else.
 
+## `mani web`
+
+Opens the console in the browser for the agents of a folder.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--dir PATH` | `.` | the folder the console manages |
+| `--addr HOST:PORT` | `127.0.0.1:7878` | listen address; loopback only |
+| `--no-open` | `false` | print the link without opening a browser |
+| `--verbose` | `false` | logs to stderr |
+
+```bash
+mani web
+mani web --dir ~/agents --addr 127.0.0.1:8080 --no-open
+```
+
+Any address that is not this machine (`127.0.0.1`, `localhost`, `::1`) is a usage error: the
+console drives agents that can run commands, and it is not meant to be reachable from the
+network.
+
+Each start prints a link with a one-time token. The first browser to open it gets a session
+cookie, the token is replaced, and mani prints a fresh link for another browser. Without the
+cookie, every `/api` request answers `401`.
+
+A busy port is reported with the port in the message; pass another `--addr`.
+
+Conversations started in the console are saved in `<dir>/.mani/sessions`, one JSON file each.
+The first one creates `<dir>/.mani/.gitignore`, so they stay out of git without touching the
+project's own ignore file. A reply in progress keeps running when the browser tab closes, and
+stopping `mani web` stops it and saves what was written.
+
+### Creating an agent
+
+Choose a template under **Agents - New agent**, or import an existing YAML file. The workbench
+keeps configuration beside a real trial chat; drag the divider, or focus it and use the arrow
+keys, to resize them. Small screens switch between Configure and Try agent.
+
+Instructions support Markdown source and preview, preserving newlines and indentation in the
+manifest. Tools selects the available capabilities; Policy sets Allow, Ask or Deny. Output,
+Limits, Run, Records and File are under **Advanced options**. Drafts survive a page reload.
+Edits patch only the YAML values involved, preserving template comments and untouched includes.
+The YAML tab is editable and follows the fields; a problem in the list leads to its field, or to
+its line when the YAML does not parse.
+
+Opening a saved agent from **Agents** uses the same workbench, without File (rename from the
+list). **Save** or Ctrl+S writes it; if the file changed on disk meanwhile, you choose to reload
+or overwrite, and leaving with unsaved changes asks first.
+
+**Start trial** builds an ephemeral agent from the current settings. Its tools execute for
+real, with approvals in the conversation, but its history and journal are not saved. After
+editing settings, **Apply changes** explicitly starts a fresh trial; it is unavailable while
+the current turn is active. Stop or finish that turn first.
+
+**Tools - MCP** lists the agent's MCP servers. Each is Local (`command`) or Remote (`url`), with
+its risk level and, for a remote one, its headers. A `${NAME}` in a header value shows whether the
+environment covers it, or offers **Set secret**, which stores the value in `auth.json` and never
+writes it into the manifest. **Test connection** shows the transport and the server's tools; the
+checkboxes write `tools:`, and ticking them all removes the key. A server that wants OAuth shows
+**Connect**: the sign-in page opens in another tab, the redirect comes back to the console, and the
+token is saved for every agent that uses that `url`. A server without dynamic registration asks
+for a Client ID (and secret) first.
+
+**Settings - Secrets** lists the names of the Secrets in `auth.json`, marks those the environment
+covers, and adds, replaces or removes them. A value never comes back to the browser.
+
+**Workspace folder - Browse** opens the operating system's native directory selector on the
+machine running mani. It can select outside `--dir`, subject to OS permissions; file tools are
+then confined to the selected workspace. The separate manifest destination under File remains
+inside `--dir`. Linux needs a desktop session and `zenity` or `kdialog`; macOS uses its native
+AppleScript chooser and Windows uses PowerShell's native folder dialog. When native selection
+is unavailable, the console reports the error and the path can still be entered manually.
+
+### Triggers and approvals
+
+While `mani web` is running, every agent of the folder with `run.triggers` starts by itself, as
+with `mani run`. There is no `--insecure`: a webhook trigger needs its `token` or
+`MANI_WEBHOOK_TOKEN`, or its agent shows an error. Each agent takes the same lock as `mani run` (`.mani/locks/` next to the
+manifest): if another mani process already runs its triggers, **Schedules** shows the agent as
+locked with that process's PID, and does not start a second daemon. Saving the manifest, or the
+provider settings, replaces the daemon after the task in flight finishes.
+
+**Schedules** is one table with a row per trigger, grouped by agent: when it starts and its task,
+the next and last start, and the agent's last run. **Pause** stops an agent's triggers without
+touching the manifest; the choice is saved in `<dir>/.mani/schedules.json` and survives a
+restart. **Run now** queues one task with source `manual`. A webhook that cannot listen on its
+`addr` shows the error in place of its next start. **New schedule** adds an interval, daily or
+webhook trigger to an agent, and the bin on a row removes it: both change only that entry of
+`run.triggers`, and a file changed meanwhile is an error, never an overwrite. With a durable
+queue, failed tasks show as "N failed" on the agent; the queue itself is set in the agent's Run
+section.
+
+A triggered run that hits an `ask` does not fail: it waits in **Approvals** until you choose
+**Allow** or **Deny**, for that call only, or until `run.approval_timeout` passes (default `1h`),
+when it is denied as expired. To allow a tool for good, change the policy (**Edit policy**). A
+count of waiting requests shows on Approvals in the sidebar and in the tab title. Waiting requests
+are kept in `<dir>/.mani/approvals/`: if `mani web` stops, they expire when that agent's triggers start
+again in `mani web`, and their task fails instead of running again, so no tool call is repeated. **Home** shows what is waiting
+for you, an agent that needs sign-in to an MCP server included, and the next starts.
+
 ## `mani init`
 
 | Flag | Default | Meaning |
@@ -129,6 +234,17 @@ than MCP itself: clients pass tool names to model APIs that refuse anything else
 | `--template NAME` | `agent` | which template to scaffold |
 | `-o PATH` | `agent.yaml` | output file |
 | `--force` | `false` | overwrite the output file if it exists |
+
+Every template is commented block by block, and the blocks it does not use are there as
+commented examples. `mani web` offers the same templates when you create an agent.
+
+| Template | What you get |
+|---|---|
+| `agent` | Reads and writes files in its folder; writing asks first. |
+| `docs` | Reads and searches the documents of its folder and answers with sources. |
+| `monitor` | Runs read-only checks every morning; rules forbid deleting and `sudo`. |
+| `classifier` | One text in, one checked JSON answer out. No tools. |
+| `blank` | Only a name and a model; every other block is a commented example. |
 
 ## `mani validate`
 

@@ -12,6 +12,13 @@ func renderPreview(input map[string]any) string {
 		return diffBlock("", content)
 	}
 
+	// What any other tool acts on, as a person reads it: an unattended ask
+	// reaches the Approvals page with this preview only (M6-9).
+	for _, k := range []string{"command", "path", "url"} {
+		if v, ok := input[k].(string); ok && v != "" {
+			return v
+		}
+	}
 	return ""
 }
 

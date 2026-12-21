@@ -150,24 +150,28 @@ func TestMapToolsToOllama_SingleTool(t *testing.T) {
 		t.Fatalf("atteso 1 tool, ottenuto %d", len(got))
 	}
 	ot := got[0]
+	params, ok := ot.Function.Parameters.(ollamaParameters)
+	if !ok {
+		t.Fatalf("parameters: want ollamaParameters, got %T", ot.Function.Parameters)
+	}
 	if ot.Type != "function" {
 		t.Errorf("type atteso 'function', ottenuto %q", ot.Type)
 	}
 	if ot.Function.Name != "read_file" {
 		t.Errorf("name atteso 'read_file', ottenuto %q", ot.Function.Name)
 	}
-	if ot.Function.Parameters.Type != "object" {
-		t.Errorf("parameters.type atteso 'object', ottenuto %q", ot.Function.Parameters.Type)
+	if params.Type != "object" {
+		t.Errorf("parameters.type atteso 'object', ottenuto %q", params.Type)
 	}
-	prop, ok := ot.Function.Parameters.Properties["path"]
+	prop, ok := params.Properties["path"]
 	if !ok {
 		t.Fatal("proprietà 'path' non trovata")
 	}
 	if prop.Type != "string" {
 		t.Errorf("tipo proprietà 'path' atteso 'string', ottenuto %q", prop.Type)
 	}
-	if len(ot.Function.Parameters.Required) != 1 || ot.Function.Parameters.Required[0] != "path" {
-		t.Errorf("required atteso [path], ottenuto %v", ot.Function.Parameters.Required)
+	if len(params.Required) != 1 || params.Required[0] != "path" {
+		t.Errorf("required atteso [path], ottenuto %v", params.Required)
 	}
 }
 

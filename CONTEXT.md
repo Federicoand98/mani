@@ -56,9 +56,11 @@ the `context`. _Avoid_: Log (that's the medium), Span (this is not OpenTelemetry
 
 **MCP**:
 Model Context Protocol: a standard for exposing tools as external processes/servers. mani is an
-**MCP client** (`tool/mcp`): it connects to a server (stdio or HTTP/SSE) through the official
-SDK, lists its tools and adapts them to `tool.Tool`. It makes tools writable in any language.
-It is a tool-source adapter, like `tool/fs`. _Avoid_: Plugin, Extension.
+**MCP client** (`tool/mcp`): it connects to a server through the official SDK, lists its tools
+and adapts them to `tool.Tool`. A server is **local** (`command`, over stdio) or **remote**
+(`url`, over Streamable HTTP, falling back to the deprecated HTTP+SSE). A remote server's tools
+carry the `network` Risk Level: what they receive leaves the machine. It makes tools writable in
+any language. It is a tool-source adapter, like `tool/fs`. _Avoid_: Plugin, Extension.
 
 **Trigger**:
 A source of events (`every` at an interval, `daily` at a wall-clock time, `webhook` over HTTP)
@@ -72,7 +74,8 @@ default, allow opt-in). _Avoid_: Hook (that's loop middleware), Cron (only one o
 A single execution of the agent produced by a Trigger firing: it carries the prompt, the
 originating trigger, the memory mode and the retry state (`attempt`, `next_at`). It is
 **durable**: it survives a restart, so everything needed to re-run it lives in the Task itself.
-There is (for now) no external way to enqueue one.
+Besides the Trigger firing, "Run now" (`Daemon.RunNow`) enqueues one for a Trigger, with
+source `manual`.
 _Avoid_: Job, Run (the Run is the execution, the Task is the request).
 
 **Task Queue**:
@@ -101,8 +104,8 @@ A capability the Agent can invoke (read a file, run bash). It declares a name, a
 `Risk Level`. Defined in package `tool`, consumed by the adapters.
 
 **Risk Level**:
-The danger a Tool declares about itself: `none`, `write`, `execute`. Determines whether a
-permission is required before execution. Lives in `core`.
+The danger a Tool declares about itself: `none`, `write`, `execute`, `network` (it sends data
+outside the machine). Determines whether a permission is required before execution. Lives in `core`.
 _Avoid_: Danger, Severity, Permission level.
 
 **Hook**:
@@ -130,9 +133,11 @@ orchestrator may add its own, e.g. session) and a typed pointer `Payload`, mutab
 _Avoid_: Signal, Message.
 
 **Compaction**:
-The reduction of message history when the token estimate crosses a fraction of the context
-window. It is not built into the Agent: it is a *strategy* implemented by a `ContextFull` hook
-(which mutates the messages in place). The Agent merely estimates the tokens and fires the event.
+The reduction of the model-facing context, not deletion of the stored conversation.
+Managed chat uses an `app` client decorator: it estimates the request including tool schemas,
+summarizes old complete turns, and persists a summary checkpoint separately from the archive.
+Legacy manifest trimming remains a `PreLLMCall` strategy. `ContextFull` is an extension hook,
+not a guarantee that any compaction handler is installed.
 _Avoid_: Truncation, Summarization (those are specific compaction strategies).
 
 **Permission Manager**:
@@ -151,14 +156,17 @@ _Avoid_: Permission, Choice, Answer.
 The `+`/`-` rendering of a change a write tool is about to apply, derived from the `input`
 (e.g. `old_content`/`new_content` of `edit`) **before** executing the tool. It travels in the
 `Preview` field of the permission request and the TUI colours it, so the user approves or
-rejects while seeing the change. Not a mechanism of its own: an enrichment of the permission
+rejects while seeing the change. For any other tool the field carries what it acts on, as a
+person reads it: the `command`, `path` or `url` of the input (an unattended ask reaches
+Approvals with this preview only). Not a mechanism of its own: an enrichment of the permission
 gate. _Avoid_: Patch, Hunk.
 
 **Tool Output Truncation**:
 The clipping of a tool's output beyond a byte limit (head+tail with a marker) before it reaches
 `Memory`, to avoid saturating the context. Not in `core`: it is a default `PostToolUse` hook
-registered by `app` (mutating `Result` in place). _Avoid_: Trim, Clip (Trim is already the
-Compaction strategy).
+registered by `app` (`RegisterToolOutputTruncation`, 32 KiB by default, mutating `Result` in
+place), after redaction so a secret is never cut in half; subagents inherit it. _Avoid_: Trim,
+Clip (Trim is already the Compaction strategy).
 
 **Event**:
 A unit of the asynchronous `Runtime → UI` stream: token, reasoning, tool call/result, permission
@@ -213,11 +221,19 @@ OpenAI's Wire Format with different endpoints and auth.
 _Avoid_: Protocol, API style.
 
 **Credential**:
-The secret used to authenticate against a Provider: an API key (type `api`) or an OAuth token
-with refresh and expiry (type `oauth`, e.g. Copilot). It lives **only** in `auth.json`
+The secret used to authenticate against a Provider or a remote MCP server: an API key (type
+`api`) or an OAuth token with refresh and expiry (type `oauth`, e.g. Copilot, or a remote MCP
+server's sign-in). An MCP server's Credential belongs to its URL, shared by every agent using it. It lives **only** in `auth.json`
 (`$XDG_DATA_HOME/mani/auth.json`, mode 0600), never in `config.json`. Managed in package
 `config/`; `auth.json` is authoritative.
-_Avoid_: Secret, Token, Key (those are specific cases).
+_Avoid_: Token, Key (those are specific cases).
+
+**Secret**:
+A named value kept in `auth.json` that a `${VAR}` reference in a manifest resolves to when the
+environment does not define that name; the environment always wins. It is how a value that must
+not be committed (a token in an MCP server's headers) reaches an agent started from the console,
+where no environment is set. Not a Credential: mani does not know what it authenticates.
+_Avoid_: Variable, Vault, Env.
 
 **Command**:
 A slash command of the TUI (`/model`, `/clear`, `/login`, …): it parses its arguments, acts on

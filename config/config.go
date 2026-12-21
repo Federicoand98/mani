@@ -13,23 +13,41 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/Federicoand98/mani/core"
 )
 
 type ProviderConfig struct {
 	BaseURL string `json:"base_url"`
 	Model   string `json:"model,omitempty"`
+	// Enabled marks a provider the user added (from mani web). Providers have a
+	// default base URL whether or not anyone uses them, so presence alone says nothing.
+	Enabled bool `json:"enabled,omitempty"`
+
+	// A custom provider (an endpoint mani has no adapter named after) says which
+	// API it speaks: "openai", "anthropic" or "ollama". Empty for the built-in ones.
+	Type string `json:"type,omitempty"`
+	// Label is the name the console shows for a custom provider.
+	Label string `json:"label,omitempty"`
+	// Models, when set, is the list offered, for endpoints that do not list theirs.
+	Models      []string                    `json:"models,omitempty"`
+	ModelLimits map[string]core.ModelLimits `json:"model_limits,omitempty"`
 }
 
+// Custom reports whether the provider is one the user declared, not one of mani's.
+func (p ProviderConfig) Custom() bool { return p.Type != "" }
+
 type Config struct {
-	Provider      string                    `json:"provider"`
-	Providers     map[string]ProviderConfig `json:"providers"`
-	UI            string                    `json:"ui"`
-	Thinking      bool                      `json:"thinking"`
-	Debug         bool                      `json:"debug"`
-	ContextWindow int                       `json:"context_window"`
-	MaxIterations int                       `json:"max_iterations"`
-	LegacyModel   string                    `json:"legacy_model,omitempty"`
-	LogLevel      string                    `json:"log_level"` // error | warn | info | debug
+	Provider        string                    `json:"provider"`
+	Providers       map[string]ProviderConfig `json:"providers"`
+	UI              string                    `json:"ui"`
+	Thinking        bool                      `json:"thinking"`
+	Debug           bool                      `json:"debug"`
+	ContextWindow   int                       `json:"context_window"`
+	MaxOutputTokens int                       `json:"max_output_tokens"`
+	MaxIterations   int                       `json:"max_iterations"`
+	LegacyModel     string                    `json:"legacy_model,omitempty"`
+	LogLevel        string                    `json:"log_level"` // error | warn | info | debug
 }
 
 func defaults() Config {
@@ -42,12 +60,12 @@ func defaults() Config {
 			"copilot":    {BaseURL: "https://api.githubcopilot.com"},
 			"openrouter": {BaseURL: "https://openrouter.ai/api/v1"},
 		},
-		UI:            "tui",
-		Thinking:      true,
-		Debug:         true,
-		ContextWindow: 1500000,
-		MaxIterations: 10,
-		LogLevel:      "debug",
+		UI:              "tui",
+		Thinking:        true,
+		Debug:           true,
+		MaxOutputTokens: 4096,
+		MaxIterations:   10,
+		LogLevel:        "debug",
 	}
 }
 
@@ -89,6 +107,30 @@ func SessionsDir() string { return filepath.Join(ConfigDir(), "sessions") }
 func ConfigPath() string  { return filepath.Join(ConfigDir(), "config.json") }
 
 func Load() (Config, error) {
+	cfg, err := loadFile(true)
+	if err != nil {
+		return cfg, err
+	}
+	applyEnv(&cfg)
+	return cfg, nil
+}
+
+// Update reads config.json without the MANI_* overrides, applies fn and writes it
+// back, so a value that only lives in the environment never lands in the file.
+func Update(fn func(*Config) error) error {
+	cfg, err := loadFile(false)
+	if err != nil {
+		return err
+	}
+	if err := fn(&cfg); err != nil {
+		return err
+	}
+	return Save(cfg)
+}
+
+// loadFile returns the defaults overlaid with config.json; create writes the
+// defaults out when the file does not exist yet.
+func loadFile(create bool) (Config, error) {
 	cfg := defaults()
 	path := ConfigPath()
 
@@ -111,6 +153,9 @@ func Load() (Config, error) {
 		}
 
 	case errors.Is(err, os.ErrNotExist):
+		if !create {
+			break
+		}
 		if werr := Save(cfg); werr != nil {
 			slog.Warn("config: creazione file fallita", "path", path, "err", werr)
 		}
@@ -119,7 +164,6 @@ func Load() (Config, error) {
 		return cfg, fmt.Errorf("config: read %s: %w", path, err)
 	}
 
-	applyEnv(&cfg)
 	return cfg, nil
 }
 
@@ -147,6 +191,19 @@ func applyEnv(c *Config) {
 	if v, ok := os.LookupEnv("MANI_CONTEXT_WINDOW"); ok {
 		if n, err := strconv.Atoi(v); err == nil {
 			c.ContextWindow = n
+			pc := c.Providers[c.Provider]
+			if pc.ModelLimits == nil {
+				pc.ModelLimits = make(map[string]core.ModelLimits)
+			}
+			limits := pc.ModelLimits[pc.Model]
+			limits.ContextWindow = n
+			pc.ModelLimits[pc.Model] = limits
+			c.Providers[c.Provider] = pc
+		}
+	}
+	if v, ok := os.LookupEnv("MANI_MAX_OUTPUT_TOKENS"); ok {
+		if n, err := strconv.Atoi(v); err == nil {
+			c.MaxOutputTokens = n
 		}
 	}
 

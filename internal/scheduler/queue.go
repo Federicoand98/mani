@@ -16,7 +16,7 @@ import (
 
 type Task struct {
 	ID        string    `json:"id"`
-	Source    string    `json:"source"`  // cron | daily | webhook
+	Source    string    `json:"source"`  // cron | daily | webhook | manual
 	Trigger   string    `json:"trigger"` // ID del trigger
 	Prompt    string    `json:"prompt"`
 	Memory    string    `json:"memory"` // "" / "fresh" | "persistent"
@@ -33,6 +33,12 @@ type Queue interface {
 	Retry(r Task, at time.Time) error
 	Fail(t Task, reason string) error
 	Recover() (int, error)
+	Stats() (QueueStats, error)
+}
+
+// QueueStats counts the tasks waiting, in flight and dead-lettered.
+type QueueStats struct {
+	Pending, Running, Failed int
 }
 
 const (
@@ -242,6 +248,22 @@ func (q *FileQueue) Recover() (int, error) {
 	return n, nil
 }
 
+func (q *FileQueue) Stats() (QueueStats, error) {
+	var st QueueStats
+	for state, n := range map[string]*int{statePending: &st.Pending, stateRunning: &st.Running, stateFailed: &st.Failed} {
+		entries, err := os.ReadDir(filepath.Join(q.dir, state))
+		if err != nil {
+			return QueueStats{}, err
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				*n++
+			}
+		}
+	}
+	return st, nil
+}
+
 // -------------------------------
 // In Memory QUEUE
 // -------------------------------
@@ -249,6 +271,8 @@ func (q *FileQueue) Recover() (int, error) {
 type InMemoryQueue struct {
 	mu      sync.Mutex
 	pending []Task
+	running int
+	failed  int // lost on restart, like the tasks themselves
 	max     int
 	notify  chan struct{}
 }
@@ -301,6 +325,7 @@ func (q *InMemoryQueue) Claim(ctx context.Context) (Task, error) {
 			if t.NextAt.IsZero() || !t.NextAt.After(now) {
 				// rimuove l'elemento i (era [:1]: il task reclamato restava in coda)
 				q.pending = append(q.pending[:i], q.pending[i+1:]...)
+				q.running++
 				q.mu.Unlock()
 				return t, nil
 			}
@@ -316,10 +341,33 @@ func (q *InMemoryQueue) Claim(ctx context.Context) (Task, error) {
 	}
 }
 
-func (q *InMemoryQueue) Ack(Task) error                   { return nil }
-func (q *InMemoryQueue) Retry(t Task, at time.Time) error { t.NextAt = at; return q.Enqueue(t) }
-func (q *InMemoryQueue) Recover() (int, error)            { return 0, nil }
+// done marks a claimed task as no longer running.
+func (q *InMemoryQueue) done(failed bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running > 0 {
+		q.running--
+	}
+	if failed {
+		q.failed++
+	}
+}
+
+func (q *InMemoryQueue) Ack(Task) error        { q.done(false); return nil }
+func (q *InMemoryQueue) Recover() (int, error) { return 0, nil }
+func (q *InMemoryQueue) Retry(t Task, at time.Time) error {
+	q.done(false)
+	t.NextAt = at
+	return q.Enqueue(t)
+}
 func (q *InMemoryQueue) Fail(t Task, reason string) error {
+	q.done(true)
 	slog.Warn("[queue]: task failed permanently", "id", t.ID, "trigger", t.Trigger, "err", reason)
 	return nil
+}
+
+func (q *InMemoryQueue) Stats() (QueueStats, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return QueueStats{Pending: len(q.pending), Running: q.running, Failed: q.failed}, nil
 }

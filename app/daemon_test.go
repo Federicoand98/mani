@@ -204,7 +204,7 @@ func TestOccurrences_AreConsistent(t *testing.T) {
 
 func TestTriggerID(t *testing.T) {
 	t.Run("an explicit name wins", func(t *testing.T) {
-		got := triggerID(manifest.TriggerSpec{Type: "daily", At: "02:00", Name: "nightly-report"})
+		got := TriggerID(manifest.TriggerSpec{Type: "daily", At: "02:00", Name: "nightly-report"})
 		if got != "nightly-report" {
 			t.Errorf("triggerID = %q, want the declared name", got)
 		}
@@ -212,11 +212,11 @@ func TestTriggerID(t *testing.T) {
 
 	t.Run("without a name it is derived and stable", func(t *testing.T) {
 		spec := manifest.TriggerSpec{Type: "daily", At: "02:00", Prompt: "check the logs"}
-		first := triggerID(spec)
+		first := TriggerID(spec)
 		if first == "" {
 			t.Fatal("triggerID is empty")
 		}
-		if second := triggerID(spec); second != first {
+		if second := TriggerID(spec); second != first {
 			t.Errorf("triggerID is not stable: %q then %q", first, second)
 		}
 		// The identity is what catch_up keys on across restarts: if it changed
@@ -235,9 +235,9 @@ func TestTriggerID(t *testing.T) {
 			{Type: "daily", At: "02:00", Prompt: "check the metrics"},
 			{Type: "daily", At: "02:00", Prompt: "check the logs", Every: "1h"},
 		}
-		id := triggerID(base)
+		id := TriggerID(base)
 		for _, o := range others {
-			if got := triggerID(o); got == id {
+			if got := TriggerID(o); got == id {
 				t.Errorf("%+v collides with the base spec on id %q", o, got)
 			}
 		}

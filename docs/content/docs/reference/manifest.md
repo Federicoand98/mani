@@ -44,6 +44,27 @@ reads to decide whether to call it. Write the description for a model, not for a
 If the provider has no credentials or no base URL, the run fails. mani never switches to another
 model on your behalf.
 
+`provider` can also name an endpoint you declared yourself: any server that speaks the OpenAI,
+Anthropic or Ollama API, such as LM Studio, vLLM, llama.cpp or a company gateway. Add it from the
+Providers page of `mani web`, or by hand in `~/.config/mani/config.json`:
+
+```json
+"providers": {
+  "lmstudio": {
+    "base_url": "http://localhost:1234/v1",
+    "type": "openai",
+    "label": "LM Studio",
+    "models": ["qwen2.5-coder-7b"],
+    "enabled": true
+  }
+}
+```
+
+`type` says which API the server speaks: `openai`, `anthropic` or `ollama`. `models` is optional
+and wins over what the server lists, which helps with endpoints that list nothing. A key, when the
+server wants one, goes in `auth.json` like any other; an OpenAI-compatible server without a key gets
+no `Authorization` header at all. Then the manifest writes `provider: lmstudio`.
+
 ## `capabilities`
 
 ```yaml
@@ -51,7 +72,7 @@ capabilities:
   workspace: .                   # default: the working directory
   tools: [read, edit, write, delete, glob, grep, bash, fetch, planning, delegate]
   mcp:
-    - { name: deepwiki, url: https://mcp.deepwiki.com/sse }       # over HTTP
+    - { name: deepwiki, url: https://mcp.deepwiki.com/mcp }       # over HTTP
     - { name: local, command: ./mcp-server, args: ["--stdio"] }   # over stdio
   subagents:
     - name: researcher
@@ -88,6 +109,65 @@ language will do. A non-zero exit turns stderr into the error the model sees, an
 reference environment variables. Worked examples are in
 [`_examples/tools/`](https://github.com/Federicoand98/mani/tree/master/_examples/tools).
 
+### `capabilities.mcp`
+
+```yaml
+capabilities:
+  mcp:
+    - name: tracker                      # required, unique among the servers
+      url: https://mcp.example.com/mcp
+      headers:                           # url only; values may use ${VAR}
+        Authorization: "Bearer ${TRACKER_TOKEN}"
+      tools: [search_issues, get_issue]  # optional: only these; default every tool
+      risk: network                      # url: network (default) or execute
+    - name: local
+      command: ./mcp-server              # command and url: exactly one
+      args: ["--stdio"]                  # command only
+      risk: write                        # command: execute (default), none, write or network
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | Names the server in errors and logs. The tools keep the names the server gives them. |
+| `url` | A hosted server. mani speaks Streamable HTTP and, if the first request answers 400, 404 or 405, falls back to the older HTTP+SSE transport with the same headers. |
+| `command`, `args` | A local server started as a process, spoken to over stdio. |
+| `headers` | Sent with every request to the server's host, never to another host after a redirect. |
+| `tools` | Registers only the listed tools. A listed name the server does not have stops the agent at start. |
+| `risk` | The risk level of every tool of the server. A server with `url` reaches the network, so it refuses `none` and `write`. |
+
+Two tools with the same name, between servers or with a built-in or a subprocess tool, stop the
+agent at start, and the error names both. A server that cannot be reached at start stops the agent
+too: a run never goes ahead with fewer tools than the manifest declares. If `policy.network.allow`
+is set, the host of every `url` must match it, and `mani validate` reports the line otherwise.
+
+When a hosted server forgets the session (404) or refuses the connection before the call is sent,
+mani connects again once and repeats the call. An error after the call was sent, a timeout or a
+cut response, is never repeated: the model gets it as the tool's error, since the server may
+already have acted.
+
+A hosted server that answers 401 and asks for OAuth uses the `oauth` Credential kept in `auth.json`
+under `mcp`, keyed by the `url` exactly as the manifest writes it, so every agent naming that `url`
+shares one sign-in. mani renews an expired access token with the refresh token and saves the new
+pair. A run never opens a browser: with no token, or a refresh the auth server refuses, the agent
+stops at start with a `needs sign-in` error. A token that expires during a run and cannot be
+renewed is a tool error the model sees; the run goes on. Sign-in is done from the console only. A server whose
+`headers:` set `Authorization` keeps mani's OAuth out, and the HTTP+SSE fallback has none.
+
+```json
+{
+  "mcp": {
+    "https://mcp.example.com/mcp": {
+      "type": "oauth", "access": "...", "refresh": "...", "expires_at": "...",
+      "client_id": "...", "token_url": "https://auth.example.com/token"
+    }
+  }
+}
+```
+
+The client comes from Dynamic Client Registration when the auth server offers it, at every
+sign-in. When it does not, the console asks for the `client_id` (and the `client_secret`, if the
+auth server gave one) of a client you registered there, and saves them under the same key.
+
 ### Built-in tools
 
 | Tool | Risk | What it does |
@@ -113,14 +193,92 @@ filling the parent's context. `limits.subagent_depth` caps how deep delegation c
 
 ```yaml
 context:
-  window: 0                      # 0 inherits from config.json
+  window: 0                      # no additional manifest ceiling
   inject: true                   # pull AGENTS.md into the system prompt
   compaction: { enabled: true, keep: 20 }
 ```
 
-When the conversation approaches the window, compaction drops the oldest messages and keeps the
-last `keep`. For a long autonomous run, prefer a flow or a batch over a single run that compacts:
-a run that forgets does not fail, it just gets quietly worse.
+Without a `mode`, this is the legacy trim: before each call it keeps the last `keep` messages.
+It does not add model calls and does not offer token-budgeted summarization. Existing manifests
+keep this behavior; `keep` still counts messages, not turns.
+
+Opt in to managed context explicitly:
+
+```yaml
+context:
+  window: 131072                 # shared input + output ceiling, optional
+  inject: true
+  compaction:
+    enabled: true
+    mode: summary
+    keep_turns: 2
+limits:
+  max_output_tokens: 4096
+```
+
+The runtime discovers model limits where the provider exposes them, or uses manual limits
+saved for that provider and model. Unknown limits stop the call with a configuration error.
+`context.window` can tighten a known shared window, never enlarge it. A separate model input
+ceiling is not treated as a shared window: output is subtracted only from the shared ceiling.
+`limits.max_output_tokens` is the per-request generation limit, distinct from the cumulative
+run budget `limits.max_tokens`.
+
+Before every model request, the runtime estimates messages, system instructions and tool
+schemas. Above 80% of the effective input budget it summarizes older complete turns using the
+same model without tools, targeting 60%. System instructions, the last two completed turns
+and the current turn stay intact. `keep_turns` changes the number of completed turns retained.
+If protected content cannot fit, it reports an error instead of silently dropping it.
+
+Compaction takes at most four summary calls, counted in usage and run limits. The full stored
+message history remains available; a separate summary checkpoint is saved in the session and
+reused after restart. Failed or incomplete summaries do not replace the checkpoint.
+Previously clipped tool output is still clipped in that history; this is not an archive of
+the original raw tool output.
+
+`mode: summary` with `enabled: false` keeps the preventive budget check but refuses oversized
+requests instead of summarizing. Model-only console and terminal chats enable managed context
+by default. Agents in those interfaces still obey their manifest.
+
+A recognized context overflow may trigger one additional compaction and one new model request.
+This never restarts the turn or reruns tools. No automatic resend happens after response text
+or thinking has already been emitted; unknown HTTP 400 errors are not assumed to be overflows.
+
+In the console, **Providers - Model limits** configures the model's capacity, while
+**Settings - Reserved output tokens** configures the requested generation limit. These are
+different values. The chat meter shows estimated input over effective input budget, not the
+sum of input tokens consumed by all calls. Its detail distinguishes the last provider-reported
+input from the estimate, and excludes unsent draft text.
+Legacy manifest chats also report the actual post-trim request size, without enabling summaries
+or adding a preventive input guard. If metadata is unavailable or cannot yield a valid input
+budget, the meter shows an unknown budget and the runtime logs the reason. Saving model limits
+or the output reserve refreshes cached agent runtimes for the next turn.
+
+For headless use, add `model_limits` to the existing provider entry in `config.json`, keeping
+its base URL and credentials unchanged:
+
+```json
+{
+  "max_output_tokens": 4096,
+  "providers": {
+    "example-provider": {
+      "type": "openai",
+      "model": "example-model",
+      "model_limits": {
+        "example-model": {
+          "max_input_tokens": 245000,
+          "max_output_tokens": 11000
+        }
+      }
+    }
+  }
+}
+```
+
+This is a partial configuration example, not a replacement for the provider's existing entry.
+If the known limit is shared instead, use `context_window`. `MANI_CONTEXT_WINDOW` overrides
+the active model's shared ceiling; `MANI_MAX_OUTPUT_TOKENS` overrides requested output.
+Ollama managed calls set `options.num_ctx` and `options.num_predict` explicitly; an input-only
+manual cap is insufficient unless a shared window can also be discovered.
 
 ## `output`
 
@@ -193,9 +351,12 @@ how you find out that a nightly run kept trying something you had blocked.
 
 `none`, `network`, `write`, `execute`. Only `none` runs in parallel and ungated. Reaching the
 network is its own level because a read-only GET can carry out whatever the agent has just read.
-Network tools are further confined by `policy.network`, and refuse private, loopback and
+The tools of an MCP server take the server's `risk`: `network` by default with `url`,
+`execute` with `command`.
+Network tools are further confined by `policy.network`: `fetch` checks the host of its `url`,
+an MCP server's tools the host of the server. `fetch` also refuses private, loopback and
 link-local addresses at dial time, so an allowed name that resolves to `127.0.0.1` cannot reach
-the agent's own server.
+the agent's own server; an MCP server's `url` is trusted as written, since it is in the manifest.
 
 ## `limits`
 
@@ -229,6 +390,7 @@ run:
     concurrency: 1
     max_pending: 64
     retry: { max_attempts: 3, backoff: 30s }
+  approval_timeout: 1h           # how long an unattended "ask" waits; default 1h
 ```
 
 `mani run` without `--task` starts these triggers and stays in the foreground. The scheduler runs
@@ -237,6 +399,10 @@ and no systemd unit.
 
 `catch_up: true` runs a daily trigger that was missed while the process was down. With
 `scheduler.path` set, queued tasks survive a crash and are picked up on restart.
+
+In `mani web`, a triggered run that hits an `ask` waits in Approvals until you decide or
+`approval_timeout` passes (a duration greater than zero, default `1h`); then the call is denied as
+expired. `mani run` has no one to ask, so it denies the call at once.
 
 Each trigger starts with fresh memory. Add `memory: persistent` to a trigger that should remember
 its previous runs, and give it a `name` so that memory has a stable identity.
@@ -281,6 +447,16 @@ The rules are narrow on purpose:
 - An undefined variable is an error, not an empty string. A blank token would silently mean
   "authentication disabled".
 - Not expanded inside `!include`d files.
+
+A name the environment does not define is looked up among the Secrets in `auth.json` (mode
+`0600`), so an agent started from `mani web`, where no shell exports your tokens, still finds
+them. The environment always wins, even when it holds an empty value:
+
+```json
+{
+  "secrets": { "TRACKER_TOKEN": "..." }
+}
+```
 
 `mani validate` resolves them, so a missing variable fails in CI instead of at three in the
 morning.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/config"
+	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/session"
 	"github.com/Federicoand98/mani/tool/bash"
 	"github.com/Federicoand98/mani/tool/fetch"
@@ -52,12 +53,15 @@ func runTUI(ctx context.Context, cfg config.Config) error {
 	}
 
 	app.RegistrerContextInjection(runtime, ws)
-	app.RegisterTrimCompaction(runtime, 20)
+	if err := app.RegisterContextManagement(runtime, true, 2, 0); err != nil {
+		return err
+	}
 	app.RegisterPlanning(runtime)
 	app.RegisterSubagents(runtime, 3)
 	app.RegisterTracing(runtime)
+	app.RegisterToolOutputTruncation(runtime, app.DefaultToolOutputLimit)
 
-	_ = runtime.AddMCPServer(ctx, mcp.ServerSpec{Name: "deepwiki", URL: "https://mcp.deepwiki.com/sse"})
+	_ = runtime.AddMCPServer(ctx, mcp.ServerSpec{Name: "deepwiki", URL: "https://mcp.deepwiki.com/sse", Risk: core.RiskNetwork})
 
 	return tui.Run(runtime)
 }

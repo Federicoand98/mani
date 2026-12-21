@@ -2,20 +2,19 @@ package main
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Federicoand98/mani/app"
+	"github.com/Federicoand98/mani/internal/templates"
 	"github.com/Federicoand98/mani/journal"
 	"github.com/Federicoand98/mani/journal/sqlite"
 	"github.com/Federicoand98/mani/manifest"
@@ -31,6 +30,7 @@ var commands = []command{
 	{"run", "run an agent or a flow (single task, trigger daemon, or a flow file)", runFromManifest},
 	{"batch", "run an agent over a JSONL file of tasks", runBatch},
 	{"serve", "expose an agent over HTTP/websocket", runServer},
+	{"web", "open the browser console for the agents of a folder", runWeb},
 	{"init", "scaffold a new agent manifest in the current directory", runInit},
 	{"validate", "check a manifest or a flow without running it", runValidate},
 	{"runs", "list or inspect past runs from the journal", runRuns},
@@ -75,30 +75,22 @@ Run "mani <command> --help" for the flags of a single command.
 // commands
 //
 
-//go:embed templates/*.yaml
-var templatesFS embed.FS
-
-func templateNames() []string {
-	entries, _ := templatesFS.ReadDir("templates")
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, strings.TrimSuffix(e.Name(), ".yaml"))
-	}
-	sort.Strings(names)
-	return names
-}
-
 func runInit(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ExitOnError)
-	tmpl := fs.String("template", "agent", "template to scaffold: "+strings.Join(templateNames(), ", "))
+	var list strings.Builder
+	for _, t := range templates.List() {
+		fmt.Fprintf(&list, "\n  %-11s %s", t.Name, t.About)
+	}
+	tmpl := fs.String("template", "agent", "template to scaffold:"+list.String())
 	out := fs.String("o", "agent.yaml", "output file")
 	force := fs.Bool("force", false, "overwrite the output file if it already exists")
 	_ = fs.Parse(args)
 
-	data, err := templatesFS.ReadFile("templates/" + *tmpl + ".yaml")
-	if err != nil {
-		return usagef("unknown template %q (available: %s)", *tmpl, strings.Join(templateNames(), ", "))
+	tp, ok := templates.Get(*tmpl)
+	if !ok {
+		return usagef("unknown template %q (available: %s)", *tmpl, strings.Join(templates.Names(), ", "))
 	}
+	data := []byte(tp.Text)
 
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if *force {
@@ -151,9 +143,26 @@ func runValidate(ctx context.Context, args []string) error {
 		return usagef("--set is for flows: a manifest takes its values from ${VAR}")
 	}
 
-	spec, err := manifest.Load(*configPath)
+	data, err := os.ReadFile(*configPath)
 	if err != nil {
 		return usagef("%v", err)
+	}
+	// Every problem, not just the first: fixing one at a time is a loop of runs.
+	spec, problems := manifest.Check(data, filepath.Dir(*configPath))
+	if len(problems) > 0 {
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s: %d problem", *configPath, len(problems))
+		if len(problems) > 1 {
+			b.WriteString("s")
+		}
+		for _, p := range problems {
+			if p.Line > 0 {
+				fmt.Fprintf(&b, "\n  line %d: %s", p.Line, p.Message)
+			} else {
+				fmt.Fprintf(&b, "\n  %s", p.Message)
+			}
+		}
+		return usagef("%s", b.String())
 	}
 
 	fmt.Printf("%s: ok\n", *configPath)
@@ -297,6 +306,16 @@ func printRun(w io.Writer, rec journal.RunRecord, asJSON bool) error {
 		rec.Source, rec.Summary.InTokens, rec.Summary.OutTokens,
 		rec.Summary.ToolCalls, rec.Summary.Blocked, rec.Summary.Masked)
 
+	if rec.Agent.Name != "" {
+		fmt.Fprintf(w, "agent:  %s (%s, %s / %s)\n", rec.Agent.Name, rec.Agent.Manifest, rec.Agent.Provider, rec.Agent.Model)
+	}
+	if rec.Task != "" {
+		fmt.Fprintf(w, "task:   %s\n", truncate(oneLine(rec.Task), 200))
+	}
+	if rec.Agent.Name != "" || rec.Task != "" {
+		fmt.Fprintln(w)
+	}
+
 	for _, ev := range rec.Events {
 		fmt.Fprintf(w, "%s  %s%-14s %s\n",
 			ev.At.Local().Format("15:04:05.0"),
@@ -309,9 +328,17 @@ func printRun(w io.Writer, rec journal.RunRecord, asJSON bool) error {
 		b, _ := json.Marshal(rec.Results)
 		fmt.Fprintf(w, "\nresult %s\n", truncate(string(b), 120))
 	}
+	if rec.Answer != "" {
+		fmt.Fprintf(w, "\nanswer %s\n", truncate(oneLine(rec.Answer), 200))
+	}
+	if rec.Error != "" {
+		fmt.Fprintf(w, "\nerror  %s\n", rec.Error)
+	}
 
 	return nil
 }
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func endClock(t time.Time) string {
 	if t.IsZero() {
@@ -346,6 +373,8 @@ func describe(ev journal.RunEvent) string {
 		return fmt.Sprintf("%-10s %s  %d bytes", str(ev.Data, "tool"), outcome, num(ev.Data, "result_len"))
 	case journal.EvGuardrail:
 		return fmt.Sprintf("%-10s %s  %q", str(ev.Data, "tool"), str(ev.Data, "action"), str(ev.Data, "label"))
+	case journal.EvPermission:
+		return fmt.Sprintf("%-10s %s", str(ev.Data, "tool"), str(ev.Data, "decision"))
 	case journal.EvRunEnd:
 		return str(ev.Data, "status")
 	}

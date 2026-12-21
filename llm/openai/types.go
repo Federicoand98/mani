@@ -1,10 +1,8 @@
 package openai
 
-import "encoding/json"
-
 type oaiMessage struct {
 	Role       string        `json:"role"`
-	Content    string        `json:"content,omitempty"`
+	Content    any           `json:"content,omitempty"` // a string, or []oaiPart when the message has images
 	ToolCalls  []oaiToolCall `json:"tool_calls,omitempty"`
 	ToolCallID string        `json:"tool_call_id,omitempty"`
 }
@@ -26,9 +24,9 @@ type oaiTool struct {
 }
 
 type oaiToolFn struct {
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	Parameters  oaiParameters `json:"parameters"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"` // oaiParameters, or the raw JSON Schema
 }
 
 type oaiParameters struct {
@@ -52,6 +50,7 @@ type oaiRequest struct {
 	Tools         []oaiTool    `json:"tools,omitempty"`
 	Stream        bool         `json:"stream,omitempty"`
 	StreamOptions *streamOpts  `json:"stream_options,omitempty"`
+	MaxTokens     int          `json:"max_tokens,omitempty"`
 }
 
 type streamOpts struct {
@@ -96,11 +95,6 @@ type oaiModelsResponse struct {
 	} `json:"data"`
 }
 
-type oaiContent struct {
-	text  string
-	parts []oaiPart
-}
-
 type oaiPart struct {
 	Type     string       `json:"type"` // "text" | "image_url"
 	Text     string       `json:"text,omitempty"`
@@ -109,11 +103,4 @@ type oaiPart struct {
 
 type oaiImageURL struct {
 	URL string `json:"url"` // data:image/png;base64,....
-}
-
-func (c oaiContent) MarshalJSON() ([]byte, error) {
-	if len(c.parts) == 0 {
-		return json.Marshal(c.text)
-	}
-	return json.Marshal(c.parts)
 }

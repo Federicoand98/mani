@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,9 +40,18 @@ type Runtime struct {
 	current         *session.Session // sessione attiva
 	tools           []tool.Tool
 	maxDuration     time.Duration // 0 = no timeout
+	maxTokens       int
+	contextPolicy   *contextPolicy
+	declaredWindow  int
+	toolOutputLimit int // bytes a tool result may keep, 0 = no limit; subagents inherit it
 	mcpSessions     []*mcp.Session
+	toolFrom        map[string]string // tool name -> who defined it, for duplicate errors (see addTool)
+	toolHost        map[string]string // tool name -> host of its MCP server's url, for policy.network
 	subagents       map[string]manifest.SubagentSpec
+	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
 	journal         journal.Journal
+	agentInfo       journal.Agent  // who runs, for the journal and parked approvals
+	limitsInfo      journal.Limits // the limits in force, for the journal
 	cancel          context.CancelFunc
 	clientErr       error      // != nil if provider is not available
 	mu              sync.Mutex // protege l'accesso a cancel
@@ -62,7 +73,7 @@ func NewFromConfig(cfg config.Config) *Runtime {
 	agent.SetContextLimit(cfg.ContextWindow)
 	agent.SetMaxIterations(cfg.MaxIterations)
 
-	return &Runtime{
+	rt := &Runtime{
 		agent:           agent,
 		cfg:             cfg,
 		clientErr:       clientErr,
@@ -70,6 +81,8 @@ func NewFromConfig(cfg config.Config) *Runtime {
 		store:           session.NewInMemoryStore(),
 		current:         session.New(cfg.ActiveModel()),
 	}
+	rt.agent.Client = &contextClient{inner: client, rt: rt, cfg: cfg}
+	return rt
 }
 
 // WithTool adds a tool to the runtime and returns a new runtime instance.
@@ -79,6 +92,21 @@ func (r *Runtime) WithTool(t tool.Tool) *Runtime {
 	return r
 }
 
+// addTool registers t like WithTool, but refuses a name some other source
+// (from) already registered through addTool: the agent would keep only the
+// last executor while the model sees both definitions.
+func (r *Runtime) addTool(t tool.Tool, from string) error {
+	if prev, ok := r.toolFrom[t.Name()]; ok {
+		return fmt.Errorf("tool %q is defined by both %s and %s", t.Name(), prev, from)
+	}
+	if r.toolFrom == nil {
+		r.toolFrom = map[string]string{}
+	}
+	r.toolFrom[t.Name()] = from
+	r.WithTool(t)
+	return nil
+}
+
 func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 	sess, err := mcp.Connect(ctx, spec)
 	if err != nil {
@@ -86,18 +114,46 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 	}
 	r.mcpSessions = append(r.mcpSessions, sess)
 
+	from := fmt.Sprintf("mcp server %q", spec.Name)
+	host := ""
+	if u, err := url.Parse(spec.URL); err == nil {
+		host = strings.ToLower(u.Hostname())
+	}
 	for _, t := range sess.Tools() {
-		r.WithTool(t)
+		if err := r.addTool(t, from); err != nil {
+			return err
+		}
+		if host != "" {
+			if r.toolHost == nil {
+				r.toolHost = map[string]string{}
+			}
+			r.toolHost[t.Name()] = host
+		}
 	}
 
-	slog.Info("[mcp] server connected", "name", spec.Name, "tools", len(sess.Tools()))
+	slog.Info("[mcp] server connected", "name", spec.Name, "transport", sess.Transport(), "tools", len(sess.Tools()))
 	return nil
 }
 
 func (r *Runtime) UsePermissionManager() *Runtime {
 	r.permission = NewPermissionManager()
-	r.agent.AddPreToolUseHook(r.permission.Hook())
+	hook := r.permission.Hook()
+	r.govern(func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 	return r
+}
+
+// govern installs a governance hook (policy, budget, journal, truncation) on the
+// agent and records it, so that every subagent spawned later gets the same chain
+// in the same order: a child must never be allowed what its parent is denied.
+func (r *Runtime) govern(install func(*core.Agent)) {
+	install(r.agent)
+	r.governance = append(r.governance, install)
+}
+
+func (r *Runtime) inheritGovernance(child *core.Agent) {
+	for _, install := range r.governance {
+		install(child)
+	}
 }
 
 func (r *Runtime) WithSessionStore(s session.Store) *Runtime {
@@ -161,6 +217,7 @@ func (r *Runtime) rebuildClient() error {
 		return err
 	}
 
+	client = &contextClient{inner: client, rt: r, cfg: r.cfg}
 	r.agent.Client = client
 	r.clientErr = nil
 	return nil
@@ -177,13 +234,7 @@ func (r *Runtime) spawnChild() *core.Agent {
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	if r.permission != nil {
-		child.AddPreToolUseHook(r.permission.Hook())
-	}
-
-	if r.journal != nil {
-		attachJournalHooks(child.Hooks(), r.journal)
-	}
+	r.inheritGovernance(child)
 
 	return child
 }
@@ -198,12 +249,17 @@ func (r *Runtime) spawnNamed(name string) (*core.Agent, manifest.SubagentSpec, e
 	if spec.Model != "" {
 		auth, _ := config.LoadAuth()
 		cfg := r.cfg
+		cfg.Providers = make(map[string]config.ProviderConfig, len(r.cfg.Providers))
+		for k, pc := range r.cfg.Providers {
+			cfg.Providers[k] = pc
+		}
 		cfg.SetActiveModel(spec.Model)
 		c, err := newLLMClient(cfg, auth)
 		if err != nil {
 			return nil, spec, fmt.Errorf("sub-agent %q: model %q: %w", name, spec.Model, err)
 		}
 		client = c
+		client = &contextClient{inner: c, rt: r, cfg: cfg}
 	}
 
 	child := core.NewAgent(client)
@@ -221,13 +277,7 @@ func (r *Runtime) spawnNamed(name string) (*core.Agent, manifest.SubagentSpec, e
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	if r.permission != nil {
-		child.AddPreToolUseHook(r.permission.Hook())
-	}
-
-	if r.journal != nil {
-		attachJournalHooks(child.Hooks(), r.journal)
-	}
+	r.inheritGovernance(child)
 
 	return child, spec, nil
 }
@@ -342,11 +392,27 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 	}
 
 	runID := newRunID()
+	output := r.cfg.MaxOutputTokens
+	if output == 0 {
+		output = 4096
+	}
+	runCtx = core.WithTokenLimits(runCtx, core.TokenLimits{OutputTokens: output})
 	runCtx = context.WithValue(runCtx, runIDKey{}, runID)
 	runCtx = context.WithValue(runCtx, budgetKey{}, &budgetState{})
 	source := sourceFrom(ctx)
 
 	em := &channelEmitter{ch: ch, thinking: r.thinkingEnabled}
+	var contextState *contextRun
+	if _, tracked := r.agent.Client.(*contextClient); tracked {
+		start := len(sess.Memory().Messages())
+		contextState = &contextRun{
+			session:     sess,
+			activeStart: &start,
+			emit:        func(ev Event) { ch <- ev },
+			persist:     func() error { return r.store.Save(sess) },
+		}
+		runCtx = context.WithValue(runCtx, contextRunKey{}, contextState)
+	}
 	runCtx = WithPermissionEmit(runCtx, func(prp PermissionRequestPayload) {
 		ch <- Event{Type: EventPermissionRequest, Payload: prp}
 	})
@@ -354,6 +420,7 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 	if r.journal != nil {
 		_ = r.journal.Start(journal.RunRecord{
 			ID: runID, SessionID: sess.ID, Source: source, StartedAt: time.Now(), Status: "running",
+			Agent: r.agentInfo, Task: clip(input, maxJournalText), Limits: r.limitsInfo,
 		})
 	}
 
@@ -361,19 +428,48 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 		defer close(ch)
 		defer cancel()
 
-		res, err := r.agent.Run(runCtx, sess.Memory(), input, em)
+		res, err := r.agent.Run(runCtx, sess.Memory(), input, em, attachments...)
+		if contextState != nil && contextState.initialized {
+			messages, contextErr := projected(contextState.prefix, sess.Memory().Messages(), sess.Compaction)
+			if contextErr == nil {
+				state := "ready"
+				if err != nil {
+					state = "error"
+				}
+				contextErr = contextState.publish(messages, state, false)
+			}
+			err = errors.Join(err, contextErr)
+		}
+		if contextState != nil && contextState.trackingInitialized && !contextState.initialized {
+			history := sess.Memory().Messages()
+			if contextState.historyLen > len(history) {
+				err = errors.Join(err, fmt.Errorf("context: history changed during the run"))
+			} else {
+				messages := append(append([]core.Message(nil), contextState.view...), history[contextState.historyLen:]...)
+				state := "ready"
+				if contextState.budget == 0 {
+					state = "unknown"
+				}
+				if err != nil {
+					state = "error"
+				}
+				err = errors.Join(err, contextState.publish(messages, state, false))
+			}
+		}
+		saveErr := r.store.Save(sess)
+		if saveErr != nil {
+			err = errors.Join(err, fmt.Errorf("save session: %w", saveErr))
+		}
 
 		switch {
-		case errors.Is(err, context.Canceled):
-			_ = r.store.Save(sess)
-			r.finishRun(runID, "cancelled", nil)
+		case errors.Is(err, context.Canceled) && saveErr == nil:
+			r.finishRun(runID, journal.RunOutcome{Status: "cancelled"})
 			ch <- Event{Type: EventCancelled}
 		case err != nil:
-			r.finishRun(runID, "error", nil)
+			r.finishRun(runID, journal.RunOutcome{Status: "error", Error: err.Error()})
 			ch <- Event{Type: EventError, Payload: ErrorPayload{RunID: runID, Err: err}}
 		default:
-			_ = r.store.Save(sess)
-			r.finishRun(runID, "ok", res.FinalResult)
+			r.finishRun(runID, journal.RunOutcome{Status: "ok", Result: res.FinalResult, Answer: clip(res.Text, maxJournalText)})
 			ch <- Event{Type: EventDone, Payload: DonePayload{
 				RunID:  runID,
 				Result: res.FinalResult,
@@ -395,9 +491,9 @@ func (r *Runtime) Execute(ctx context.Context, input string, attachments ...core
 	return ch
 }
 
-func (r *Runtime) finishRun(runID string, status string, result map[string]any) {
+func (r *Runtime) finishRun(runID string, out journal.RunOutcome) {
 	if r.journal != nil {
-		_ = r.journal.Finish(runID, journal.RunOutcome{Status: status, Result: result})
+		_ = r.journal.Finish(runID, out)
 	}
 }
 
@@ -447,9 +543,8 @@ func (r *Runtime) LastResponse() string {
 // --------------- Commands ----------------
 
 func (r *Runtime) Login(provider string, cred config.Credential) error {
-	auth, _ := config.LoadAuth()
-	auth.Set(provider, cred)
-	if err := config.SaveAuth(auth); err != nil {
+	// UpdateAuth never overwrites an unreadable auth.json: its Secrets would be lost
+	if err := config.UpdateAuth(func(a *config.Auth) { a.Set(provider, cred) }); err != nil {
 		return err
 	}
 
@@ -461,9 +556,7 @@ func (r *Runtime) Login(provider string, cred config.Credential) error {
 }
 
 func (r *Runtime) Logout(provider string) error {
-	auth, _ := config.LoadAuth()
-	auth.Delete(provider)
-	return config.SaveAuth(auth)
+	return config.UpdateAuth(func(a *config.Auth) { a.Delete(provider) })
 }
 
 func (r *Runtime) ToggleThinking() bool {
@@ -473,6 +566,8 @@ func (r *Runtime) ToggleThinking() bool {
 
 func (r *Runtime) ClearMemory() {
 	r.current.Memory().Clear()
+	r.current.Compaction = nil
+	r.current.Context = nil
 }
 
 func (r *Runtime) Memory() string {
