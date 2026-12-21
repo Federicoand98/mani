@@ -35,7 +35,15 @@ func EstimateTokens(messages []Message) int {
 // EstimateRequestTokens is an estimate, not a model-specific tokenizer.
 // Include tool schemas and protocol overhead; retain a margin for the text heuristic.
 func EstimateRequestTokens(messages []Message, tools []ToolDefinition) (int, error) {
-	encoded, err := json.Marshal(tools)
+	// A tool with Raw sends only Raw: count that, not the typed fields beside it.
+	sent := make([]ToolDefinition, len(tools))
+	for i, t := range tools {
+		if t.InputSchema.Raw != nil {
+			t.InputSchema = ToolInputSchema{Raw: t.InputSchema.Raw}
+		}
+		sent[i] = t
+	}
+	encoded, err := json.Marshal(sent)
 	if err != nil {
 		return 0, fmt.Errorf("estimate tool schemas: %w", err)
 	}
