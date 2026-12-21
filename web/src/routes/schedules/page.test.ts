@@ -314,3 +314,24 @@ it('keeps the dialog open with the error of a refused add', async () => {
 	await settle();
 	expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('nothing was added');
 });
+
+it('says Needs sign-in for an agent whose MCP server needs it and links to its MCP servers (M7-11)', async () => {
+	schedules.push({
+		agent: 'docs',
+		path: 'team/my docs.yaml', needsSignIn: true,
+		state: 'error',
+		error: 'build: [mcp "docs"]: needs sign-in',
+		triggers: [{ id: 'h', type: 'every', every: '1h', next: '', last: '' }],
+		queue: { durable: false }
+	});
+	try {
+		await render();
+		const r = row('docs', 'every 1h');
+		expect(r.textContent).toContain('Needs sign-in');
+		const link = r.querySelector<HTMLAnchorElement>('a[href="/agents/team/my%20docs.yaml?block=capabilities.mcp"]');
+		expect(link).not.toBeNull();
+		expect(link!.getAttribute('title')).toBe('build: [mcp "docs"]: needs sign-in');
+	} finally {
+		schedules.pop();
+	}
+});

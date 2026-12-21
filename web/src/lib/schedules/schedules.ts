@@ -42,6 +42,7 @@ export const groups = (list: Schedule[]) =>
 			path: s.path,
 			state: s.state,
 			error: s.error,
+			needsSignIn: s.needsSignIn,
 			paused: s.state === 'paused',
 			failed: s.queue.stats?.failed ?? 0,
 			lastRun: s.lastRun,

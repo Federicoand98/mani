@@ -1,16 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
-import type { Approval, Schedule } from '#lib/api/types.ts';
+import type { AgentSummary, Approval, Schedule } from '#lib/api/types.ts';
 import { app } from '#lib/state.svelte.ts';
 
 let approvals: Approval[] = [];
 let schedules: Schedule[] = [];
+let agents: AgentSummary[] = [];
 
 vi.mock('#lib/api/client.ts', () => ({
 	ApiError: class extends Error {},
 	api: { conversations: async () => ({ conversations: [] }) },
-	agentsApi: { list: async () => ({ agents: [] }) },
+	agentsApi: { list: async () => ({ agents }) },
 	runsApi: { list: async () => ({ runs: [] }) },
 	approvalsApi: { list: async () => ({ approvals }) },
 	schedulesApi: { list: async () => ({ schedules }) }
@@ -18,6 +19,7 @@ vi.mock('#lib/api/client.ts', () => ({
 
 let component: ReturnType<typeof createClassComponent> | undefined;
 beforeEach(() => {
+	agents = [];
 	app.connection = 'ok';
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(new Date('2026-12-14T10:00:00Z'));
@@ -104,4 +106,37 @@ it('does not ask mani while it is unreachable', async () => {
 	await render();
 	expect(block('Waiting for you')).toBeUndefined();
 	expect(block('Next starts')).toBeUndefined();
+});
+
+it('Waiting for you says which agent needs sign-in and links to its MCP servers (M7-11)', async () => {
+	schedules.push({
+		agent: 'docs',
+		path: 'team/docs.yaml', needsSignIn: true,
+		state: 'error',
+		error: 'build: [mcp "docs"]: needs sign-in',
+		triggers: [{ id: 'h', type: 'every', next: '', last: '' }],
+		queue: { durable: false }
+	});
+	await render();
+	const b = block('Waiting for you')!;
+	expect(b.textContent).toContain('docs needs sign-in');
+	expect(b.textContent).not.toContain('docs does not start');
+	const link = b.querySelector<HTMLAnchorElement>('a[href="/agents/team/docs.yaml?block=capabilities.mcp"]');
+	expect(link?.textContent).toContain('Sign in');
+	const toSchedules = [...b.querySelectorAll('a[href="/schedules"]')].map((a) => a.textContent ?? '');
+	expect(toSchedules.some((text) => text.includes('docs'))).toBe(false);
+	expect(toSchedules.some((text) => text.includes('mailer'))).toBe(true);
+});
+
+it('Waiting for you also lists an agent without a schedule that needs sign-in (M7-11)', async () => {
+	agents = [
+		{ name: 'helper', path: 'helper.yaml', needsSignIn: true, startError: 'needs sign-in: https://mcp.example.com/mcp asks for sign-in' } as AgentSummary,
+		{ name: 'digest', path: 'digest.yaml', needsSignIn: true, startError: 'needs sign-in' } as AgentSummary
+	];
+	await render();
+	const b = block('Waiting for you')!;
+	expect(b.textContent).toContain('helper needs sign-in');
+	expect(b.querySelector('a[href="/agents/helper.yaml?block=capabilities.mcp"]')).toBeTruthy();
+	// digest has a schedule: Schedules speaks for it, no second row.
+	expect(b.textContent).not.toContain('digest needs sign-in');
 });

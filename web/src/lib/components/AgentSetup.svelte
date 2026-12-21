@@ -13,13 +13,15 @@
 
 	type Section = 'agent' | 'tools' | 'policy' | 'context' | 'output' | 'limits' | 'run' | 'records';
 	type Kind = 'text' | 'number' | 'textarea' | 'lines' | 'schema' | 'env' | 'array' | 'password';
-	let { ed, section, onerrors }: {
+	let { ed, section, onerrors, mcpSignIn = false }: {
 		ed: ManifestState;
 		section: Section;
 		onerrors?: (errors: string[]) => void;
+		/** Opened from a "Needs sign-in": show Tools > MCP and test the remote servers, so Connect appears (M7-11). */
+		mcpSignIn?: boolean;
 	} = $props();
 
-	let toolsTab = $state('builtin');
+	let toolsTab = $state(untrack(() => mcpSignIn) ? 'mcp' : 'builtin');
 	let policyTab = $state('access');
 	let drafts = $state<Record<string, string>>({});
 	let sources = $state<Record<string, string>>({});
@@ -274,6 +276,19 @@
 
 	$effect(() => {
 		if (section === 'tools' && toolsTab === 'mcp') untrack(loadSecrets);
+	});
+
+	// Once, when the file has loaded: the servers are known only then.
+	let signInTested = false;
+	$effect(() => {
+		if (!mcpSignIn || signInTested) return;
+		const servers = ed.list(['capabilities', 'mcp']);
+		if (!servers.length) return;
+		signInTested = true;
+		untrack(() => servers.forEach((_, index) => {
+			const name = ed.str(['capabilities', 'mcp', index, 'name']);
+			if (name && mcpMode(index) === 'remote') testMcp(name);
+		}));
 	});
 
 	let secretsEpoch = 0;

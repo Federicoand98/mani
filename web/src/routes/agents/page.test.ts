@@ -160,3 +160,29 @@ it('marks an agent that cannot start with a badge that tells why, none otherwise
 	expect(why).toContain('mcp server "docs": connection refused');
 	for (const name of ['digest', 'watcher', 'broken']) expect(row(name)!.textContent).not.toContain('Cannot start');
 });
+
+it('marks an agent that needs sign-in with a badge that opens its MCP servers, not with Cannot start (M7-11)', async () => {
+	agents.push({
+		path: 'team/docs.yaml', needsSignIn: true,
+		name: 'docs-reader',
+		description: '',
+		provider: 'ollama',
+		model: 'llama3',
+		tools: 0,
+		triggers: [],
+		status: 'ok',
+		problems: 0,
+		updatedAt: '',
+		startError: 'build: [mcp "docs"]: needs sign-in'
+	});
+	try {
+		await render();
+		const r = row('docs-reader')!;
+		const badge = [...r.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Needs sign-in');
+		expect(badge).toBeDefined();
+		expect(badge!.getAttribute('href')).toBe('/agents/team/docs.yaml?block=capabilities.mcp');
+		expect(r.textContent).not.toContain('Cannot start');
+	} finally {
+		agents.pop();
+	}
+});

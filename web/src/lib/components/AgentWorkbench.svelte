@@ -14,7 +14,7 @@
 	let {
 		st, title, primary, onprimary, busy = false, ready, path, folder, blockers = [],
 		section = $bindable('agent'), error = $bindable(''), trialBusy = $bindable(false), worked = $bindable(false),
-		file, actions, children
+		file, actions, children, mcpSignIn = false
 	}: {
 		st: ManifestState;
 		title: string;
@@ -33,6 +33,7 @@
 		file?: Snippet;
 		actions?: Snippet;
 		children?: Snippet;
+		mcpSignIn?: boolean;
 	} = $props();
 
 	let fieldErrors = $state<string[]>([]);
@@ -132,7 +133,7 @@
 		<div class="form-scroll" id="setup-panel" role="tabpanel" aria-labelledby="setup-tab-{section}">
 			{#if !st.parses && st.text}<div class="banner error parse"><Icon name="warn" /><span>{m.editor.noParse}</span><button class="btn secondary small" onclick={() => showYaml()}>{m.editor.editAsYaml}</button></div>{/if}
 			<fieldset disabled={busy || !st.parses} hidden={section === 'file'}>
-				<AgentSetup ed={st} section={section === 'file' ? 'agent' : section} onerrors={(errors) => (fieldErrors = errors)} />
+				<AgentSetup ed={st} section={section === 'file' ? 'agent' : section} onerrors={(errors) => (fieldErrors = errors)} {mcpSignIn} />
 			</fieldset>
 			{#if section === 'file' && file}<div class="file-panel stack">{@render file()}</div>{/if}
 			{#if blockers.length || fieldErrors.length || st.problems.length || st.checkError}

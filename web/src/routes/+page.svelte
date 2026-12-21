@@ -6,15 +6,17 @@
 	const t = m.home;
 	import { onMount } from 'svelte';
 	import { agentsApi, api, approvalsApi, runsApi, schedulesApi } from '#lib/api/client.ts';
-	import type { Approval, RunList, Schedule } from '#lib/api/types.ts';
+	import type { AgentSummary, Approval, RunList, Schedule } from '#lib/api/types.ts';
 	import { remaining } from '#lib/approvals/approvals.ts';
 	import { when } from '#lib/runs/runs.ts';
 	import { nextStarts, relative } from '#lib/schedules/schedules.ts';
+	import { signInHref } from '#lib/agents/files.ts';
 
 	const connected = $derived(enabledProviders().length);
 	let chats = $state(0);
-	let agentCount = $state(0);
-	agentsApi.list().then((r) => (agentCount = r.agents.length), () => {});
+	let agents = $state<AgentSummary[]>([]);
+	const agentCount = $derived(agents.length);
+	agentsApi.list().then((r) => (agents = r.agents), () => {});
 	api.conversations().then((r) => (chats = r.conversations.length), () => {});
 
 	// Recent runs (decision M5-7): the last day, errors first.
@@ -29,12 +31,16 @@
 	let schedules = $state<Schedule[]>([]);
 	let now = $state(Date.now());
 	// Agents that will not start: locked, in error, or with a webhook that cannot listen (M6-8).
-	const stuck = $derived(
-		schedules.flatMap((s) => {
+	// Plus the agents without a schedule whose last start needed a sign-in (chat, a run by hand: M7-11).
+	const stuck = $derived([
+		...schedules.flatMap((s) => {
 			const why = s.state === 'locked' || s.state === 'error' ? s.error : s.triggers.find((t) => t.error)?.error;
-			return why ? [{ agent: s.agent, path: s.path, error: why }] : [];
-		})
-	);
+			return why ? [{ agent: s.agent, path: s.path, error: why, signIn: s.state === 'error' && s.needsSignIn }] : [];
+		}),
+		...agents
+			.filter((a) => a.needsSignIn && !schedules.some((s) => s.path === a.path))
+			.map((a) => ({ agent: a.name, path: a.path, error: a.startError, signIn: true }))
+	]);
 	const starts = $derived(nextStarts(schedules));
 	function poll() {
 		if (app.connection !== 'ok' || document.visibilityState !== 'visible') return;
@@ -73,10 +79,10 @@
 				</a>
 			{/each}
 			{#each stuck as s (s.path)}
-				<a class="step" href="/schedules">
-					<span class="tick warn"><Icon name="warn" /></span>
-					<span class="grow"><b class="sm">{t.notStarting(s.agent)}</b><span class="sm mu ellipsis">{s.error}</span></span>
-					<span class="cap">{t.openSchedules}</span>
+				<a class="step" href={s.signIn ? signInHref(s.path) : '/schedules'}>
+					<span class="tick warn"><Icon name={s.signIn ? 'lock' : 'warn'} /></span>
+					<span class="grow"><b class="sm">{s.signIn ? t.needsSignIn(s.agent) : t.notStarting(s.agent)}</b><span class="sm mu ellipsis">{s.error}</span></span>
+					<span class="cap">{s.signIn ? t.signIn : t.openSchedules}</span>
 				</a>
 			{/each}
 		</div>

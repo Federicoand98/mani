@@ -760,3 +760,31 @@ it('shows a failed sign-in as an alert in the entry (M7-11)', async () => {
 		vi.useRealTimers();
 	}
 });
+
+// M7 5 - "Needs sign-in" on the agent: the workbench opens on MCP and tests the remote servers (M7-11).
+const twoServers = withMcp('    - name: local\n      command: x\n    - name: docs\n      url: https://mcp.example.com/mcp\n');
+
+it('with mcpSignIn opens the MCP tab and tests only the remote servers, offering Connect (M7-11)', async () => {
+	const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(signIn);
+	const ed = new Draft('helper.yaml', twoServers);
+	component = createClassComponent({ component: AgentSetup, target: document.body, props: { ed, section: 'tools', onerrors, mcpSignIn: true } });
+	flushSync();
+	const selected = document.querySelector('[data-section="tools"] [role="tab"][aria-selected="true"]');
+	expect(selected?.textContent?.trim()).toBe('MCP');
+	await vi.waitFor(() => expect(test).toHaveBeenCalledTimes(1));
+	expect(test).toHaveBeenCalledWith(expect.objectContaining({ server: 'docs' }));
+	await vi.waitFor(() => {
+		flushSync();
+		const docs = document.querySelector<HTMLElement>('[data-path="capabilities.mcp[1]"]')!;
+		expect([...docs.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Connect')).toBe(true);
+	});
+	expect(test).toHaveBeenCalledTimes(1);
+});
+
+it('without mcpSignIn does not test any server on mount', async () => {
+	const test = vi.spyOn(agentsApi, 'testMcp').mockResolvedValue(signIn);
+	setup('tools', twoServers);
+	await Promise.resolve();
+	flushSync();
+	expect(test).not.toHaveBeenCalled();
+});

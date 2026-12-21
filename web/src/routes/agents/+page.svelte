@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { agentsApi } from '#lib/api/client.ts';
 	import type { AgentSummary } from '#lib/api/types.ts';
-	import { copyAgent, NAME_RE, siblingPath } from '#lib/agents/files.ts';
+	import { copyAgent, NAME_RE, signInHref, siblingPath } from '#lib/agents/files.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
 	import { toast, pageTitle } from '#lib/state.svelte.ts';
@@ -101,6 +101,7 @@
 						<td>
 							{#if a.status === 'invalid'}<span class="badge error">{t.invalid}</span>
 							{:else if a.status !== 'ok'}<span class="badge warn">{t.problems(a.problems)}</span>
+							{:else if a.needsSignIn}<a class="badge warn" href={signInHref(a.path)} title={a.startError}>{t.needsSignIn}</a>
 							{:else if a.startError}<span class="badge error" title={a.startError}>{t.cannotStart}</span>{/if}
 						</td>
 						<td class="actions">

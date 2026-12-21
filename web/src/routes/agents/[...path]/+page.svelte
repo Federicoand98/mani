@@ -80,7 +80,7 @@
 	{:else if ed.loading}
 		<div class="card stack missing" aria-busy="true"><div class="skeleton" style="width:40%"></div><div class="skeleton"></div><div class="skeleton" style="width:60%"></div></div>
 	{:else}
-		<AgentWorkbench st={ed} title={name} primary={t.save} onprimary={() => save()} busy={ed.saving} ready={ed.dirty} {path} {folder} bind:section bind:trialBusy>
+		<AgentWorkbench st={ed} title={name} primary={t.save} onprimary={() => save()} busy={ed.saving} ready={ed.dirty} {path} {folder} bind:section bind:trialBusy mcpSignIn={asked === 'capabilities.mcp'}>
 			{#snippet actions()}
 				{#if ed.dirty}<span class="badge warn">{t.unsaved}</span>{/if}
 				<a class="btn secondary" href="/chat?agent={encodeURIComponent(path)}"><Icon name="chat" size={16} />{t.tryInChat}</a>

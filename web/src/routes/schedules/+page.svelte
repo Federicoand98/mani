@@ -7,6 +7,7 @@
 	import { m } from '#lib/messages/en.ts';
 	import { when } from '#lib/runs/runs.ts';
 	import { deleteTrigger, groups, relative } from '#lib/schedules/schedules.ts';
+	import { agentHref, signInHref } from '#lib/agents/files.ts';
 	import { pageTitle, toast } from '#lib/state.svelte.ts';
 
 	const t = m.schedules;
@@ -33,7 +34,7 @@
 			.filter((g) => g.rows.length)
 	);
 
-	const editHref = (path: string) => `/agents/${path.split('/').map(encodeURIComponent).join('/')}?block=run`;
+	const editHref = (path: string) => agentHref(path, 'run');
 	const fileOf = (path: string) => path.split('/').pop() ?? path;
 
 	async function openNew() {
@@ -159,6 +160,7 @@
 								<td><span class="when">{r.when}</span>{#if r.task}<span class="task" title={r.task}>{r.task}</span>{/if}</td>
 								<td class="sm num">
 									{#if g.state === 'locked'}<span class="quiet" title={g.error}><Icon name="lock" size={16} />{t.locked}</span>
+									{:else if g.state === 'error' && g.needsSignIn}<a class="bad" href={signInHref(g.path)} title={g.error}><Icon name="lock" size={16} />{t.needsSignIn}</a>
 									{:else if g.state === 'error' || r.error}<span class="bad" title={r.error || g.error}><Icon name="warn" size={16} /><span class="msg">{r.error || g.error}</span></span>
 									{:else if g.paused}{t.paused}
 									{:else if r.next}<span title={when(r.next)}>{relative(r.next, now)}</span>
