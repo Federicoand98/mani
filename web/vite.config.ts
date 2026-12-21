@@ -11,7 +11,9 @@ export default defineConfig(({ mode }) => ({
 	server: {
 		// In development, start `mani web --no-open`, open its link once to get the
 		// session cookie, then work on http://127.0.0.1:5173.
-		proxy: { '/api': 'http://127.0.0.1:7878' }
+		proxy: { '/api': 'http://127.0.0.1:7878' },
+		// WHATSNEW.md lives at the repo root, outside web/ (lib/whatsnew imports it).
+		fs: { allow: ['..'] }
 	},
 	test: {
 		include: ['src/**/*.test.ts'],
