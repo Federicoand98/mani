@@ -481,6 +481,10 @@ export const en = {
 		saved: (name: string) => `Secret ${name} saved.`,
 		removed: (name: string) => `Secret ${name} removed.`
 	},
+	whatsNew: {
+		title: "What's new",
+		close: 'Got it'
+	},
 	errors: {
 		unreachable: "mani isn't answering. Is mani web still running?",
 		required: (what: string) => `Enter the ${what}.`,

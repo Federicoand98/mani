@@ -9,6 +9,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import type { IconName } from '#lib/components/icons.ts';
 	import Toasts from '#lib/components/Toasts.svelte';
+	import WhatsNewDialog from '#lib/components/WhatsNewDialog.svelte';
+	import { getSeen, sectionsToShow, WHATSNEW, type Section } from '#lib/whatsnew/whatsnew.ts';
 	import { m } from '#lib/messages/en.ts';
 	import { app, checkHealth, loadApprovals, loadProviders } from '#lib/state.svelte.ts';
 
@@ -54,6 +56,17 @@
 	// Providers load once mani answers, and again when it comes back.
 	$effect(() => {
 		if (app.connection === 'ok') loadProviders();
+	});
+
+	// M8-18: once the version in use is known, show the notes not seen yet, once per page load.
+	let news = $state<Section[]>([]);
+	let newsOpen = $state(false);
+	let newsChecked = false;
+	$effect(() => {
+		if (!app.health || newsChecked) return;
+		newsChecked = true;
+		news = sectionsToShow(WHATSNEW, app.health.version, getSeen());
+		newsOpen = news.length > 0;
 	});
 
 	$effect(() => {
@@ -129,6 +142,7 @@
 		</div>
 	</div>
 	<Toasts />
+	{#if app.health}<WhatsNewDialog bind:open={newsOpen} sections={news} version={app.health.version} />{/if}
 {/if}
 
 <style>
