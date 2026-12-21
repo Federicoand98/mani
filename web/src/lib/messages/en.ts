@@ -483,7 +483,9 @@ export const en = {
 	},
 	whatsNew: {
 		title: "What's new",
-		close: 'Got it'
+		close: 'Got it',
+		changelog: 'Full changelog',
+		reopen: "See what's new in this version"
 	},
 	errors: {
 		unreachable: "mani isn't answering. Is mani web still running?",

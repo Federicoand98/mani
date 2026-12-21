@@ -2,15 +2,16 @@
 	import { Dialog } from 'bits-ui';
 	import { renderMarkdown } from '../chat/markdown.ts';
 	import { m } from '../messages/en.ts';
-	import { setSeen, type Section } from '../whatsnew/whatsnew.ts';
+	import { isRelease, setSeen, type Section } from '../whatsnew/whatsnew.ts';
 
 	let { open = $bindable(false), sections, version }: { open: boolean; sections: Section[]; version: string } = $props();
 
 	const t = m.whatsNew;
+	const CHANGELOG = 'https://github.com/Federicoand98/mani/blob/master/CHANGELOG.md';
 </script>
 
-<!-- M8-18: however it closes (button, Esc, outside), the version in use counts as seen. -->
-<Dialog.Root bind:open onOpenChange={(o) => !o && setSeen(version)}>
+<!-- M8-18: however it closes (button, Esc, outside), the release in use counts as seen; a dev build never does. -->
+<Dialog.Root bind:open onOpenChange={(o) => !o && isRelease(version) && setSeen(version)}>
 	<Dialog.Portal>
 		<Dialog.Overlay class="scrim" />
 		<Dialog.Content class="modal">
@@ -23,7 +24,7 @@
 				</section>
 			{/each}
 			<div class="modal-foot">
-				<span></span>
+				<a href={CHANGELOG} target="_blank" rel="noopener noreferrer">{t.changelog}</a>
 				<Dialog.Close class="btn primary">{t.close}</Dialog.Close>
 			</div>
 		</Dialog.Content>

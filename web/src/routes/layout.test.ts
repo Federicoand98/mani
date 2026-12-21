@@ -19,6 +19,8 @@ beforeEach(() => {
 	vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
 	app.connection = 'ok';
 	app.approvals = 0;
+	app.health = null;
+	localStorage.clear();
 });
 afterEach(() => {
 	component?.$destroy();
@@ -69,4 +71,22 @@ it('polls the approvals every 3 s, only while the tab is visible and mani answer
 	flushSync();
 	vi.advanceTimersByTime(6000);
 	expect(calls()).toBe(start + 2);
+});
+
+it('the version in the footer reopens What\'s new on the section in use (M8-20)', async () => {
+	vi.useRealTimers();
+	localStorage.setItem('mani.whatsnew.seen', 'dev');
+	app.health = { version: 'dev', dir: '/w' };
+	await render();
+	expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+	const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('mani dev'))!;
+	expect(btn).toBeDefined();
+	btn.click();
+	for (let i = 0; i < 4; i++) await tick();
+	flushSync();
+	await new Promise((r) => setTimeout(r, 20));
+	flushSync();
+	const dialog = document.querySelector('[role="dialog"]');
+	expect([...dialog!.querySelectorAll('h3')].map((h) => h.textContent?.trim())).toEqual(['Unreleased']);
 });

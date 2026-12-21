@@ -87,3 +87,20 @@ it('joins hard-wrapped lines instead of breaking them', async () => {
 	expect(dialog()?.querySelector('li br')).toBeNull();
 	expect(dialog()?.querySelector('li')?.textContent).toContain('One item');
 });
+
+it('links the full CHANGELOG in a new tab', async () => {
+	await open();
+	const a = dialog()?.querySelector('a') as HTMLAnchorElement;
+	expect(a.textContent).toContain('changelog');
+	expect(a.href).toBe('https://github.com/Federicoand98/mani/blob/master/CHANGELOG.md');
+	expect(a.target).toBe('_blank');
+	expect(a.rel).toContain('noopener');
+});
+
+it('closing on a dev build keeps the last release seen', async () => {
+	localStorage.setItem(SEEN, '0.2.0');
+	await open({ version: 'dev' });
+	button('Got it')!.click();
+	await settle();
+	expect(localStorage.getItem(SEEN)).toBe('0.2.0');
+});

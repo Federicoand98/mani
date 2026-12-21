@@ -56,3 +56,9 @@ export function getSeen(): string | null {
 export function setSeen(v: string) {
 	write(SEEN, v);
 }
+
+// M8-20: the section of the version in use, for the footer button; Unreleased on a dev build.
+export function currentSection(text: string, current: string): Section[] {
+	const want = isRelease(current) ? bare(current) : 'Unreleased';
+	return parse(text).filter((s) => s.version === want);
+}

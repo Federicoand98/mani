@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { WHATSNEW, getSeen, isRelease, parse, sectionsToShow, setSeen } from './whatsnew.ts';
+import { WHATSNEW, currentSection, getSeen, isRelease, parse, sectionsToShow, setSeen } from './whatsnew.ts';
 
 const TEXT = `# What's new
 
@@ -86,6 +86,25 @@ describe('sectionsToShow', () => {
 	it('shows nothing when seen is current or newer (downgrade)', () => {
 		expect(versions(TEXT, '0.9.0', '0.9.0')).toEqual([]);
 		expect(versions(TEXT, '0.9.0', '0.10.0')).toEqual([]);
+	});
+});
+
+describe('currentSection (M8-20)', () => {
+	const of = (current: string) => currentSection(TEXT, current).map((s) => s.version);
+
+	it('is the section of the release in use, with or without v, whatever was seen', () => {
+		setSeen('0.10.0');
+		expect(of('0.9.0')).toEqual(['0.9.0']);
+		expect(of('v0.10.0')).toEqual(['0.10.0']);
+	});
+
+	it('is Unreleased on a dev build', () => {
+		expect(of('dev')).toEqual(['Unreleased']);
+		expect(of('(devel)')).toEqual(['Unreleased']);
+	});
+
+	it('is nothing for a release without notes', () => {
+		expect(of('0.11.0')).toEqual([]);
 	});
 });
 
