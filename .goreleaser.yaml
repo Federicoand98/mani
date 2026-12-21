@@ -33,6 +33,7 @@ archives:
       - README.md
       - LICENSE
       - CHANGELOG.md
+      - WHATSNEW.md
 
 checksum:
   name_template: checksums.txt
