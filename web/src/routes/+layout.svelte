@@ -9,6 +9,8 @@
 	import Icon from '#lib/components/Icon.svelte';
 	import type { IconName } from '#lib/components/icons.ts';
 	import Toasts from '#lib/components/Toasts.svelte';
+	import WhatsNewDialog from '#lib/components/WhatsNewDialog.svelte';
+	import { currentSection, getSeen, sectionsToShow, WHATSNEW, type Section } from '#lib/whatsnew/whatsnew.ts';
 	import { m } from '#lib/messages/en.ts';
 	import { app, checkHealth, loadApprovals, loadProviders } from '#lib/state.svelte.ts';
 
@@ -56,6 +58,24 @@
 		if (app.connection === 'ok') loadProviders();
 	});
 
+	// M8-18: once the version in use is known, show the notes not seen yet, once per page load.
+	let news = $state<Section[]>([]);
+	let newsOpen = $state(false);
+	let newsChecked = false;
+	$effect(() => {
+		if (!app.health || newsChecked) return;
+		newsChecked = true;
+		news = sectionsToShow(WHATSNEW, app.health.version, getSeen());
+		newsOpen = news.length > 0;
+	});
+
+	// M8-20: the footer version reopens the notes of the version in use.
+	function reopenNews() {
+		if (!app.health) return;
+		news = currentSection(WHATSNEW, app.health.version);
+		newsOpen = true;
+	}
+
 	$effect(() => {
 		page.url.pathname;
 		menuOpen = false;
@@ -101,7 +121,10 @@
 					<span class="dot"></span>
 					{app.connection === 'offline' ? m.status.offline : app.connection === 'ok' ? m.status.connected : m.status.checking}
 				</b>
-				<span class="mu">{location.host}{app.health ? ` - mani ${app.health.version}` : ''}</span>
+				<span class="mu">
+					{location.host}{#if app.health}{' - '}<button class="version" title={m.whatsNew.reopen} onclick={reopenNews}>mani {app.health.version}</button>
+					{/if}
+				</span>
 			</div>
 		</nav>
 		{#if menuOpen}<button class="side-scrim" aria-label="Close the menu" onclick={() => (menuOpen = false)}></button>{/if}
@@ -129,6 +152,7 @@
 		</div>
 	</div>
 	<Toasts />
+	{#if app.health}<WhatsNewDialog bind:open={newsOpen} sections={news} version={app.health.version} />{/if}
 {/if}
 
 <style>
@@ -238,6 +262,20 @@
 		align-items: center;
 		gap: 6px;
 		color: var(--se);
+	}
+	.version {
+		border: 0;
+		padding: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+		cursor: pointer;
+	}
+	.version:hover {
+		color: var(--tx);
 	}
 	.server.off b {
 		color: var(--er);

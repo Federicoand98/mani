@@ -32,7 +32,8 @@ The block answering "what is it allowed to do", at **three levels of granularity
 (whether a tool may be used at all: allow/ask/deny), `rules` (whether **this invocation**
 passes, by inspecting the input), `redact` (masking of the **output**). The mechanisms differ
 — the first is a gate, the other two are hooks — but they answer a single question, so they
-live in a single block.
+live in a single block. Next to the three levels sits `sandbox`: not a check on a call but the
+boundary of the processes the agent starts (see **Sandbox**).
 _Avoid_: Permissions (that's only the first level), Guardrails (the former name of the others).
 
 **Limits**:
@@ -107,6 +108,16 @@ A capability the Agent can invoke (read a file, run bash). It declares a name, a
 The danger a Tool declares about itself: `none`, `write`, `execute`, `network` (it sends data
 outside the machine). Determines whether a permission is required before execution. Lives in `core`.
 _Avoid_: Danger, Severity, Permission level.
+
+**Sandbox**:
+The operating-system boundary around a process the Agent starts (`bash`, a subprocess Tool):
+which paths it may read and write, whether it reaches the network, which environment variables
+it sees. Declared in `policy.sandbox`, on by default, enforced by the kernel (Landlock and
+seccomp on Linux, `sandbox-exec` on macOS). Unlike `rules`, which inspect a call's input and can
+be talked around, the Sandbox holds whatever the command does. Where the platform has none
+(Windows), the process runs without it and the run says so everywhere; `required: true` makes
+the agent refuse to start instead.
+_Avoid_: Jail, Container, Isolation (as the name of the key or the concept).
 
 **Hook**:
 Middleware registered on the Agent, invoked at precise points of the lifecycle (pre/post tool,

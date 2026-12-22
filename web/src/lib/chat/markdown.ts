@@ -20,8 +20,9 @@ const marked = new Marked({
 	}
 });
 
-export function renderMarkdown(src: string): string {
-	const html = marked.parse(src, { async: false }) as string;
+// breaks: false for hard-wrapped files like WHATSNEW.md, where a newline is not a line break.
+export function renderMarkdown(src: string, { breaks = true } = {}): string {
+	const html = marked.parse(src, { async: false, breaks }) as string;
 	return DOMPurify.sanitize(html, {
 		ADD_ATTR: ['data-copy', 'target'],
 		FORBID_TAGS: ['style', 'form', 'input'],

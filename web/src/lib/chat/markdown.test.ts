@@ -33,3 +33,8 @@ describe('renderMarkdown', () => {
 		expect(html).toContain('rel="noopener noreferrer"');
 	});
 });
+
+it('keeps single newlines as line breaks by default, and joins them with breaks: false', () => {
+	expect(renderMarkdown('one\ntwo')).toContain('<br>');
+	expect(renderMarkdown('one\ntwo', { breaks: false })).not.toContain('<br>');
+});
