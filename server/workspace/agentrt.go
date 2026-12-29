@@ -77,6 +77,13 @@ type agentRT struct {
 // acquire returns the Runtime of the agent at rel and a release func to call
 // when the reply ends. ctx bounds the MCP connections, so it is the server's.
 func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, func(), error) {
+	return s.acquireAgentOn(ctx, rel, "", "")
+}
+
+// acquireAgentOn is acquireAgent with the model for a manifest that names
+// neither a provider nor a model. Another model is another version: the Runtime
+// is built again.
+func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string) (*app.Runtime, func(), error) {
 	abs, err := s.resolve(rel, true)
 	if err != nil {
 		return nil, nil, err
@@ -88,6 +95,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 		return nil, nil, err
 	}
 	v := version(data)
+	built := v + "\x00" + provider + "\x00" + model
 
 	a := &s.agents
 	a.mu.Lock()
@@ -96,7 +104,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 		a.m = map[string]*agentRT{}
 	}
 	if e := a.m[rel]; e != nil {
-		if e.version == v {
+		if e.version == built {
 			e.refs++
 			return e.rt, a.releaser(e), nil
 		}
@@ -110,6 +118,9 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	spec, problems := manifest.CheckFile(data, abs)
 	if len(problems) > 0 {
 		return nil, nil, fmt.Errorf("the agent %s has %d problem(s), first: %s; fix it in the editor", rel, len(problems), problems[0].Message)
+	}
+	if spec.Identity.Provider == "" && spec.Identity.Model == "" {
+		spec.Identity.Provider, spec.Identity.Model = provider, model
 	}
 	s.anchor(&spec)
 	spec.File = rel // the runs of this agent say which file it was
@@ -126,7 +137,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	if st, err := s.chats.sessions(); err == nil {
 		rt.WithSessionStore(conversationsOnly{st})
 	}
-	e := &agentRT{rt: rt, version: v, refs: 1}
+	e := &agentRT{rt: rt, version: built, refs: 1}
 	a.m[rel] = e
 	return rt, a.releaser(e), nil
 }

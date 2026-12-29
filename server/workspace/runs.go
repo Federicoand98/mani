@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -39,6 +40,19 @@ type agentInfo struct {
 func (s *Server) journals() (map[string]*journalSrc, []AgentRef, error) {
 	srcs := map[string]*journalSrc{}
 	unrecorded := []AgentRef{}
+	add := func(spec manifest.Spec, a agentInfo) { // spec is anchored
+		backend := strings.ToLower(strings.TrimSpace(spec.Observability.Journal.Backend))
+		if backend == "" {
+			backend = "jsonl"
+		}
+		key := backend + ":" + filepath.Clean(spec.Observability.Journal.Path)
+		src := srcs[key]
+		if src == nil {
+			src = &journalSrc{spec: spec}
+			srcs[key] = src
+		}
+		src.agents = append(src.agents, a)
+	}
 	err := s.eachManifest(func(rel, abs string, data []byte, _ time.Time) {
 		spec, ps := manifest.CheckFile(data, abs)
 		if len(ps) > 0 && ps[0].Path == "" && spec.Identity.Name == "" {
@@ -55,19 +69,21 @@ func (s *Server) journals() (map[string]*journalSrc, []AgentRef, error) {
 			return
 		}
 		s.anchor(&spec)
-		backend := strings.ToLower(strings.TrimSpace(spec.Observability.Journal.Backend))
-		if backend == "" {
-			backend = "jsonl"
-		}
-		key := backend + ":" + filepath.Clean(spec.Observability.Journal.Path)
-		src := srcs[key]
-		if src == nil {
-			src = &journalSrc{spec: spec}
-			srcs[key] = src
-		}
-		src.agents = append(src.agents, agentInfo{ref, spec.Identity.Provider + " / " + spec.Identity.Model})
+		add(spec, agentInfo{ref, spec.Identity.Provider + " / " + spec.Identity.Model})
 	})
-	return srcs, unrecorded, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// The included assistant has no manifest in the folder. Its runs stay visible
+	// after agents/assistant.yaml replaces it.
+	spec, err := s.includedAssistant()
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := os.Stat(spec.Observability.Journal.Path); err == nil { // opening a journal creates its folder
+		add(spec, agentInfo{AgentRef: AgentRef{Name: spec.Identity.Name}})
+	}
+	return srcs, unrecorded, nil
 }
 
 // open opens every journal; one that cannot be opened is left out.

@@ -116,7 +116,7 @@ export interface ConversationMeta {
   title: string;
   provider: string;
   model: string;
-  agent: string; // the manifest answering, relative to the working folder; empty = the model alone
+  agent: string; // the manifest answering, relative to the working folder; "assistant" = the assistant; empty = the model alone
   updatedAt: string; // RFC 3339
   running: boolean; // a reply is being written right now
 }

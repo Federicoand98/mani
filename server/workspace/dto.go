@@ -111,7 +111,7 @@ type ConversationMeta struct {
 	Title     string `json:"title"`
 	Provider  string `json:"provider"`
 	Model     string `json:"model"`
-	Agent     string `json:"agent"`     // the manifest answering, relative to the working folder; empty = the model alone
+	Agent     string `json:"agent"`     // the manifest answering, relative to the working folder; "assistant" = the assistant; empty = the model alone
 	UpdatedAt string `json:"updatedAt"` // RFC 3339
 	Running   bool   `json:"running"`   // a reply is being written right now
 }

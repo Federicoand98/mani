@@ -24,8 +24,9 @@ import (
 
 // agentOllama plays a model that uses tools: "read" in the message asks for
 // read(notes.txt), "run" for bash(echo hi); after a tool result it answers
-// "tool said: <result>". "delegate NAME: TASK" delegates TASK to NAME.
-func agentOllama(t *testing.T) string {
+// "tool said: <result>". "delegate NAME: TASK" delegates TASK to NAME and
+// "call TOOL JSON" calls any tool. The last request is kept in rec.last.
+func agentOllama(t *testing.T, rec *fakeOllama) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tags" {
 			_, _ = w.Write([]byte(`{"models":[{"name":"m"}]}`))
@@ -36,18 +37,17 @@ func agentOllama(t *testing.T) string {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		var req struct {
-			Messages []struct {
-				Role    string `json:"role"`
-				Content string `json:"content"`
-			} `json:"messages"`
-		}
+		rec.set(func(f *fakeOllama) { f.last = body })
+		var req chatRequest
 		_ = json.Unmarshal(body, &req)
 		last := req.Messages[len(req.Messages)-1]
 		msg := map[string]any{"role": "assistant", "content": ""}
 		switch {
 		case last.Role == "tool":
 			msg["content"] = "tool said: " + strings.TrimSpace(last.Content)
+		case strings.HasPrefix(last.Content, "call "):
+			name, args, _ := strings.Cut(strings.TrimPrefix(last.Content, "call "), " ")
+			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": name, "arguments": json.RawMessage(args)}}}
 		case strings.HasPrefix(last.Content, "delegate "):
 			name, task, _ := strings.Cut(strings.TrimPrefix(last.Content, "delegate "), ": ")
 			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": "delegate", "arguments": map[string]any{"agent": name, "task": task}}}}
@@ -64,6 +64,41 @@ func agentOllama(t *testing.T) string {
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+// chatRequest is what a model hears.
+type chatRequest struct {
+	Model    string `json:"model"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
+	Tools []struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	} `json:"tools"`
+}
+
+// heard says what the model got in the last request.
+func (e *chatEnv) heard() (model, system string, tools []string) {
+	e.t.Helper()
+	var req chatRequest
+	e.ollama.set(func(f *fakeOllama) {
+		if err := json.Unmarshal(f.last, &req); err != nil {
+			e.t.Fatal(err)
+		}
+	})
+	for _, m := range req.Messages {
+		if m.Role == "system" {
+			system += m.Content
+		}
+	}
+	for _, d := range req.Tools {
+		tools = append(tools, d.Function.Name)
+	}
+	slices.Sort(tools)
+	return req.Model, system, tools
 }
 
 const agentYAML = `identity:
@@ -85,7 +120,7 @@ policy:
 // with Ollama pointed at a model that calls tools.
 func newAgentEnv(t *testing.T) *chatEnv {
 	e := newChatEnv(t)
-	url := agentOllama(t)
+	url := agentOllama(t, e.ollama)
 	if err := config.Update(func(c *config.Config) error {
 		c.Providers["ollama"] = config.ProviderConfig{BaseURL: url, Model: "m", Enabled: true}
 		return nil
@@ -102,6 +137,16 @@ func (e *chatEnv) createWithAgent(agent string) Conversation {
 	var c Conversation
 	if code := e.api("POST", "/api/conversations", `{"agent":"`+agent+`"}`, &c); code != 201 {
 		e.t.Fatalf("create with agent: %d", code)
+	}
+	return c
+}
+
+// createAssistant opens a conversation with the assistant on the model m.
+func (e *chatEnv) createAssistant() Conversation {
+	e.t.Helper()
+	var c Conversation
+	if code := e.api("POST", "/api/conversations", `{"agent":"assistant","provider":"ollama","model":"m"}`, &c); code != 201 || c.Agent != "assistant" {
+		e.t.Fatalf("create with the assistant: %d, agent %q", code, c.Agent)
 	}
 	return c
 }
@@ -386,9 +431,19 @@ func TestAgentChat_SwitchingBetweenAgentAndModel(t *testing.T) {
 	if code := e.api("PATCH", "/api/conversations/"+c.ID, `{"agent":""}`, &res); code != 400 || !strings.Contains(res.Error, "pick a model") {
 		t.Errorf("remove the agent without a model: %d %q", code, res.Error)
 	}
+	if code := e.api("PATCH", "/api/conversations/"+c.ID, `{"agent":"assistant"}`, &res); code != 400 || !strings.Contains(res.Error, "model") {
+		t.Errorf("the assistant without a model: %d %q", code, res.Error)
+	}
 	var got Conversation
 	if code := e.api("PATCH", "/api/conversations/"+c.ID, `{"agent":"","provider":"ollama","model":"m"}`, &got); code != 200 || got.Agent != "" || got.Model != "m" {
 		t.Errorf("back to the model: %d %+v", code, got)
+	}
+	e.mustDial(c.ID).replyTo("hello")
+	if _, _, tools := e.heard(); len(tools) != 0 {
+		t.Errorf("the model alone has tools: %v", tools)
+	}
+	if code := e.api("PATCH", "/api/conversations/"+c.ID, `{"agent":"assistant"}`, &got); code != 200 || got.Agent != "assistant" {
+		t.Errorf("to the assistant: %d %+v", code, got)
 	}
 	if code := e.api("PATCH", "/api/conversations/"+c.ID, `{"agent":"../outside.yaml"}`, &res); code != 400 {
 		t.Errorf("an agent outside the folder: %d", code)
@@ -555,6 +610,131 @@ func TestAgentChat_AllowForTheConversationHoldsForOneAgent(t *testing.T) {
 			}
 			ws.send(wire.ClientMsg{Type: "permission_response", RequestID: p["request_id"].(string), Decision: "allow_conversation"})
 			ws.collect("done", "error")
+		}
+	}
+}
+
+// M8.5-1: the included assistant reads and delegates freely, the rest asks.
+func TestAssistant_ReadsFreelyAndAsksForTheRest(t *testing.T) {
+	e := newAgentEnv(t)
+	ws := e.mustDial(e.createAssistant().ID)
+	var tools []string
+	for _, tc := range []struct{ tool, args, want string }{ // want is in the result; "" when it must ask
+		{"read", `{"path":"notes.txt"}`, "the secret plan"},
+		{"glob", `{"pattern":"*.txt"}`, "notes.txt"},
+		{"grep", `{"pattern":"secret"}`, "the secret plan"},
+		{"delegate", `{"task":"hello"}`, "plain answer"},
+		{"write", `{"path":"new.txt","content":"x"}`, ""},
+		{"edit", `{"path":"notes.txt","old_content":"secret","new_content":"open"}`, ""},
+		{"delete", `{"path":"notes.txt"}`, ""},
+		{"bash", `{"command":"echo hi"}`, ""},
+		{"fetch", `{"url":"http://127.0.0.1:1/"}`, ""},
+	} {
+		tools = append(tools, tc.tool)
+		if tc.want != "" {
+			// a request nobody answers would hang: replyTo fails on its timeout
+			if got := ws.replyTo("call " + tc.tool + " " + tc.args); !strings.Contains(got, tc.want) {
+				t.Errorf("%s: reply %q, want %q", tc.tool, got, tc.want)
+			}
+			continue
+		}
+		ws.send(wire.ClientMsg{Type: "input", Input: "call " + tc.tool + " " + tc.args})
+		msgs := ws.collect("permission_request", "done", "error")
+		last := msgs[len(msgs)-1]
+		if last.Type != "permission_request" || payload(last)["tool_name"] != tc.tool {
+			t.Errorf("%s did not ask: %+v", tc.tool, last)
+			continue
+		}
+		ws.send(wire.ClientMsg{Type: "permission_response", RequestID: payload(last)["request_id"].(string), Decision: "deny"})
+		ws.collect("done", "error")
+	}
+	slices.Sort(tools)
+	if _, _, got := e.heard(); !slices.Equal(got, tools) {
+		t.Errorf("tools = %v, want %v", got, tools)
+	}
+}
+
+// M8.5-6: folder, agents and model are those of the moment, at every message.
+func TestAssistant_ThePromptFollowsTheFolder(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "clerk.yaml", "identity:\n  name: ledger-clerk\n  description: |\n    Reads invoices\n    and files them\n  provider: ollama\n  model: m\n")
+	write(t, e.dir, "broken.yaml", "identity: { name: broken-bot, description: Never works, provider: ollama, model: m }\nlimits: { max_duration: soon }\n")
+	c := e.createAssistant()
+	ws := e.mustDial(c.ID)
+
+	check := func(wantModel string, late bool) {
+		t.Helper()
+		ws.replyTo("hello")
+		model, system, _ := e.heard()
+		if model != wantModel {
+			t.Errorf("model = %q, want %q", model, wantModel)
+		}
+		for text, want := range map[string]bool{
+			e.dir: true, "ledger-clerk": true, "Reads invoices and files them": true,
+			"broken-bot": false, "late-bot": late, "Arrives later": late,
+		} {
+			if strings.Contains(system, text) != want {
+				t.Errorf("%q in the prompt: %v, want %v\n%s", text, !want, want, system)
+			}
+		}
+	}
+	check("m", false)
+	write(t, e.dir, "agents/late.yaml", "identity: { name: late-bot, description: Arrives later, provider: ollama, model: m }\n")
+	e.api("PATCH", "/api/conversations/"+c.ID, `{"model":"m2"}`, nil)
+	check("m2", true)
+}
+
+// M8.5-13: a valid agents/assistant.yaml takes the place of the included one.
+func TestAssistant_AFileReplacesIt(t *testing.T) {
+	const own = "identity:\n  name: butler\n  description: Serves tea\n  prompt: You are the butler.\n"
+	const rest = "capabilities: { tools: [bash] }\ncontext: { inject: false }\npolicy: { tools: { bash: allow } }\n"
+	e := newAgentEnv(t)
+	var builds atomic.Int32
+	build := buildAgent
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
+		builds.Add(1)
+		return build(ctx, spec, opts...)
+	}
+	t.Cleanup(func() { buildAgent = build })
+	c := e.createAssistant()
+	ws := e.mustDial(c.ID)
+	for _, step := range []struct {
+		name, yaml, patch, model string
+		included                 bool
+		reused                   bool // the Runtime of the step before
+	}{
+		{name: "without a model", yaml: own + rest, model: "m"},
+		{name: "after a change of model", yaml: own + rest, patch: `{"model":"m2"}`, model: "m2"},
+		{name: "with its own model", yaml: own + "  provider: ollama\n  model: own\n" + rest, model: "own"},
+		{name: "with its own model, after another change", yaml: own + "  provider: ollama\n  model: own\n" + rest, patch: `{"model":"m3"}`, model: "own", reused: true},
+		{name: "with a problem", yaml: own + rest + "limits: { max_duration: soon }\n", model: "m3", included: true},
+	} {
+		write(t, e.dir, "agents/assistant.yaml", step.yaml)
+		before := builds.Load()
+		if step.patch != "" {
+			e.api("PATCH", "/api/conversations/"+c.ID, step.patch, nil)
+		}
+		ws.send(wire.ClientMsg{Type: "input", Input: "run it"})
+		msgs := ws.collect("permission_request", "done", "error")
+		last := msgs[len(msgs)-1]
+		if asked := last.Type == "permission_request"; last.Type == "error" || asked != step.included {
+			t.Errorf("%s: got %+v, want a request: %v", step.name, last, step.included)
+		}
+		if last.Type == "permission_request" {
+			ws.send(wire.ClientMsg{Type: "permission_response", RequestID: payload(last)["request_id"].(string), Decision: "deny"})
+			ws.collect("done", "error")
+		}
+		if reused := builds.Load() == before; reused != step.reused {
+			t.Errorf("%s: Runtime reused: %v, want %v", step.name, reused, step.reused)
+		}
+		model, system, _ := e.heard()
+		if model != step.model {
+			t.Errorf("%s: model = %q, want %q", step.name, model, step.model)
+		}
+		if step.included && (!strings.Contains(system, e.dir) || strings.Contains(system, "butler")) {
+			t.Errorf("%s: not the included prompt: %q", step.name, system)
+		} else if !step.included && system != "You are the butler." {
+			t.Errorf("%s: prompt = %q", step.name, system)
 		}
 	}
 }

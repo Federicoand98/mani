@@ -42,6 +42,7 @@ func New(opt Options) *Server {
 	s := &Server{opt: opt, auth: newSessions(opt.Token, opt.OnLogin), chats: newChats(opt.Dir)}
 	s.pickFolder = desktopFolderPicker().pick
 	s.chats.agent = s.acquireAgent
+	s.chats.assistant = s.acquireAssistant
 	s.daemons = newDaemonHost(s)
 	if opt.Assets != nil {
 		if fi, err := fs.Stat(opt.Assets, "index.html"); err == nil && !fi.IsDir() {

@@ -3,6 +3,7 @@ package workspace
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -228,5 +229,34 @@ func TestRuns_DetailAndNewEvents(t *testing.T) {
 	var e map[string]string
 	if code := f.do("GET", "/api/runs/nope", "", &e); code != 404 {
 		t.Errorf("unknown run: status %d", code)
+	}
+}
+
+// The included assistant has no manifest in the folder, but its runs are here,
+// also once agents/assistant.yaml takes its place.
+func TestRuns_TheIncludedAssistantIsRecorded(t *testing.T) {
+	e := newAgentEnv(t)
+	var got RunList
+	e.api("GET", "/api/runs?period=all", "", &got)
+	if _, err := os.Stat(filepath.Join(e.dir, ".mani", "runs")); !os.IsNotExist(err) {
+		t.Errorf("listing the runs made .mani/runs: %v", err)
+	}
+
+	e.mustDial(e.createAssistant().ID).replyTo("hello")
+	if entries, err := os.ReadDir(filepath.Join(e.dir, ".mani", "runs")); err != nil || len(entries) == 0 {
+		t.Errorf("no journal in .mani/runs: %v", err)
+	}
+	for _, when := range []string{"included", "replaced"} {
+		if when == "replaced" {
+			write(t, e.dir, "agents/assistant.yaml", runsAgentYAML("butler", ""))
+		}
+		e.api("GET", "/api/runs?period=all", "", &got)
+		if len(got.Runs) != 1 || got.Runs[0].Agent != "assistant" || got.Runs[0].Source != "web" || got.Runs[0].Status != "ok" {
+			t.Fatalf("%s: runs = %+v", when, got.Runs)
+		}
+		var d RunDetail
+		if code := e.api("GET", "/api/runs/"+got.Runs[0].ID, "", &d); code != 200 || d.Agent != "assistant" || len(d.Events) == 0 {
+			t.Errorf("%s: detail %d %+v", when, code, d)
+		}
 	}
 }

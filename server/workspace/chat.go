@@ -56,6 +56,8 @@ type chats struct {
 	newRuntime func(cfg config.Config, store session.Store, keep int) (*app.Runtime, error)
 	// agent hands out the shared Runtime of a manifest (Server.acquireAgent).
 	agent func(ctx context.Context, rel string) (*app.Runtime, func(), error)
+	// assistant hands out the Runtime of the assistant on a model (Server.acquireAssistant).
+	assistant func(ctx context.Context, st session.Store, provider, model string) (*app.Runtime, func(), error)
 
 	// allowed holds "Allow for this conversation" answers, per conversation and
 	// scope: one tool of one agent (M8.5-12). It lives as long as mani web: the
@@ -181,12 +183,14 @@ func (s *Server) handleCreateConversation(w http.ResponseWriter, r *http.Request
 		return
 	}
 	agent := ""
-	if in.Agent != nil && *in.Agent != "" {
-		if _, err := s.resolve(*in.Agent, true); err != nil {
+	if in.Agent != nil {
+		agent = *in.Agent
+	}
+	if agent != "" && agent != assistantAgent {
+		if _, err := s.resolve(agent, true); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		agent = *in.Agent
 	} else if msg := checkModel(in.Provider, in.Model); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
@@ -272,7 +276,12 @@ func (s *Server) handlePatchConversation(w http.ResponseWriter, r *http.Request)
 		sess.Provider, sess.Model = p, m
 	}
 	if in.Agent != nil {
-		if *in.Agent != "" {
+		if *in.Agent == assistantAgent {
+			if msg := checkModel(sess.Provider, sess.Model); msg != "" {
+				writeError(w, http.StatusBadRequest, msg)
+				return
+			}
+		} else if *in.Agent != "" {
 			if _, err := s.resolve(*in.Agent, true); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -542,11 +551,14 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 	return nil
 }
 
-// runtimeFor picks who answers: the conversation's agent (shared Runtime) or
-// the model alone (built for this reply). Called with c.mu held.
+// runtimeFor picks who answers: the assistant, the conversation's agent (shared
+// Runtime) or the model alone (built for this reply). Called with c.mu held.
 func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int) (*app.Runtime, func(), error) {
 	if d := c.drafts[sess.ID]; d != nil {
 		return d.rt, func() {}, nil
+	}
+	if sess.Agent == assistantAgent {
+		return c.assistant(c.ctx, st, sess.Provider, sess.Model)
 	}
 	if sess.Agent != "" {
 		rt, release, err := c.agent(c.ctx, sess.Agent)

@@ -277,12 +277,16 @@ func TestChat_ARoundTrip(t *testing.T) {
 
 func TestChat_RefusesAProviderNotAdded(t *testing.T) {
 	e := newChatEnv(t)
-	var res APIError
-	if code := e.api("POST", "/api/conversations", `{"provider":"anthropic","model":"x"}`, &res); code != 400 || !strings.Contains(res.Error, "not added") {
-		t.Errorf("anthropic: %d %q", code, res.Error)
-	}
-	if code := e.api("POST", "/api/conversations", `{"provider":"ollama"}`, &res); code != 400 {
-		t.Errorf("no model: %d", code)
+	for _, agent := range []string{"", "assistant"} {
+		for _, tc := range []struct{ model, want string }{
+			{`"provider":"anthropic","model":"x"`, "not added"},
+			{`"provider":"ollama"`, "needs a provider and a model"},
+		} {
+			var res APIError
+			if code := e.api("POST", "/api/conversations", `{"agent":"`+agent+`",`+tc.model+`}`, &res); code != 400 || !strings.Contains(res.Error, tc.want) {
+				t.Errorf("agent %q, %s: %d %q, want 400 %q", agent, tc.model, code, res.Error, tc.want)
+			}
+		}
 	}
 }
 
