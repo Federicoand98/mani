@@ -109,7 +109,7 @@ export const agentsApi = {
 	folders: (path: string) => call<FolderList>('GET', '/folders?path=' + encodeURIComponent(path)),
 	pickFolder: (path: string, signal?: AbortSignal) => call<NativeFolderResult>('POST', '/folders/pick', { path }, signal),
 	templates: () => call<TemplateList>('GET', '/templates'),
-	draft: (text: string, folder: string) => call<Draft>('POST', '/drafts', { text, folder }),
+	draft: (text: string, folder: string, path = '') => call<Draft>('POST', '/drafts', { text, folder, path }),
 	endDraft: (id: string) => call<null>('DELETE', '/drafts/' + encodeURIComponent(id))
 };
 

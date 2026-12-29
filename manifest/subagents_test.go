@@ -347,3 +347,36 @@ func TestSubagentAgent_CircleThroughTheCheckedFile(t *testing.T) {
 		t.Errorf("fixed but not saved: problems = %+v, want none", ps)
 	}
 }
+
+// Spec.Path tells which file a Spec is, whatever Spec.File is made to say.
+func TestSpec_Path(t *testing.T) {
+	dir := writeAgents(t, map[string]string{"agents/a.yaml": cited("a")})
+	t.Chdir(dir)
+	rel := filepath.Join("agents", "a.yaml")
+	abs, err := filepath.Abs(rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, given := range []string{rel, abs} {
+		loaded, err := Load(given)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked, ps := CheckFile([]byte(cited("a")), given)
+		if len(ps) != 0 {
+			t.Fatalf("problems %+v, want none", ps)
+		}
+		if loaded.Path != abs || checked.Path != abs {
+			t.Errorf("Path of %s = %q after Load, %q after CheckFile, want %q", given, loaded.Path, checked.Path, abs)
+		}
+	}
+	if spec, _ := Check([]byte(cited("a")), dir); spec.Path != "" {
+		t.Errorf("Path after Check = %q, want none: the file is unknown", spec.Path)
+	}
+
+	// It is not a key.
+	if _, ps := Check([]byte(cited("a")+"path: x.yaml\n"), dir); len(ps) != 1 || ps[0].Line != 6 || !strings.Contains(ps[0].Message, "path") {
+		t.Errorf("a manifest with path: = %+v, want one problem at line 6", ps)
+	}
+}

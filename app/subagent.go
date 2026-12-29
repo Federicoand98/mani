@@ -2,8 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/manifest"
@@ -39,122 +44,261 @@ func registerSubagentsFromSpec(rt *Runtime, specs []manifest.SubagentSpec, maxDe
 	rt.WithTool(newNamedDelegateTool(rt, maxDepth, specs))
 }
 
+// AgentRef is an agent a host offers to the one it runs.
+type AgentRef struct {
+	Name, Description string
+	File              string // what AgentSource.Load takes
+}
+
+// AgentSource is where delegate finds other agents. app looks for no file: who
+// hosts the Runtime knows which agents there are and how one is made ready to run.
+type AgentSource interface {
+	// Agents are offered next to the subagents the manifest declares. It is
+	// read once, when the Runtime is built.
+	Agents() []AgentRef
+	// Load reads the manifest at file at every delegation, so an edit counts
+	// from the next one.
+	Load(file string) (manifest.Spec, error)
+}
+
+// fileAgents is the source of a Runtime built without WithAgents: only the
+// manifests cited by subagents[].agent.
+type fileAgents struct{}
+
+func (fileAgents) Agents() []AgentRef                      { return nil }
+func (fileAgents) Load(file string) (manifest.Spec, error) { return manifest.Load(file) }
+
+// withHostAgents adds the agents of the host to the subagents of spec, which
+// win over one with the same name. An agent is not offered to itself.
+func withHostAgents(spec manifest.Spec, host []AgentRef) []manifest.SubagentSpec {
+	out := slices.Clone(spec.Capabilities.Subagents)
+	for _, a := range host {
+		taken := slices.ContainsFunc(out, func(sa manifest.SubagentSpec) bool { return sa.Name == a.Name })
+		if taken || sameFile(spec.Path, a.File) {
+			continue
+		}
+		out = append(out, manifest.SubagentSpec{Name: a.Name, Description: a.Description, Agent: a.File, File: a.File})
+	}
+	return out
+}
+
+// chain is who is running, from the agent of the run to the one called last.
+// It is in the context only below a called agent.
+type chain struct {
+	paths []string // of the manifests, "" for one without a file
+	limit int      // the depth nobody in the chain may pass
+}
+
+type chainKey struct{}
+
+func (r *Runtime) chainFrom(ctx context.Context, maxDepth int) chain {
+	if c, ok := ctx.Value(chainKey{}).(chain); ok {
+		return c
+	}
+	return chain{paths: []string{r.path}, limit: maxDepth}
+}
+
+func subagentDepth(declared int) int {
+	if declared <= 0 {
+		return 5
+	}
+	return declared
+}
+
+// sameFile compares the files too, not only the paths: letter case on Windows
+// and links give one manifest several paths.
+func sameFile(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
+// agentStartTimeout bounds the start of a called agent, MCP servers included.
+// A var for the tests.
+var agentStartTimeout = time.Minute
+
+// callAgent runs another manifest as a subagent: its own prompt, model, tools,
+// workspace and limits, under its policy and that of every caller. The run is
+// the caller's, and so is the journal.
+func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task string, c chain) (string, error) {
+	spec, err := r.agents.Load(sa.File)
+	if err != nil {
+		return "", err
+	}
+	path := spec.Path
+	if path == "" {
+		path = sa.File
+	}
+	if slices.ContainsFunc(c.paths, func(p string) bool { return sameFile(p, path) }) {
+		return "", fmt.Errorf("it is already running in this chain of delegations, so it cannot be called again")
+	}
+
+	spec.Observability.Journal.Enabled = false
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	maxDuration, _ := time.ParseDuration(spec.Limits.MaxDuration)
+	if maxDuration > 0 {
+		var stop context.CancelFunc
+		runCtx, stop = context.WithTimeout(runCtx, maxDuration)
+		defer stop()
+	}
+	failed := func(err error) error {
+		if ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("max_duration reached (%s): %w", maxDuration, err)
+		}
+		return err
+	}
+
+	// An MCP server that never answers must not hold the caller: a timer and not
+	// a deadline, which would end the connection of a slow run too.
+	starting := time.AfterFunc(agentStartTimeout, cancel)
+	child, err := r.build(runCtx, spec, WithAgents(r.agents), calledBy(r))
+	if !starting.Stop() && ctx.Err() == nil {
+		if err == nil {
+			child.Close()
+		}
+		return "", fmt.Errorf("it did not start within %s", agentStartTimeout) // err says "cancelled", as if by the user
+	}
+	if err != nil {
+		return "", failed(err)
+	}
+	child.journal = r.journal
+	defer func() {
+		child.journal = nil // the caller's: Close would close it
+		child.Close()
+	}()
+	child.adoptGovernance(r)
+
+	depth := depthFrom(ctx) + 1
+	mem := core.NewInMemory()
+	runCtx = withDepth(runCtx, depth)
+	runCtx = context.WithValue(runCtx, chainKey{}, chain{
+		paths: append(slices.Clone(c.paths), path),
+		limit: min(c.limit, depth+subagentDepth(spec.Limits.SubagentDepth)),
+	})
+	runCtx = context.WithValue(runCtx, budgetKey{child}, &budgetState{})
+	runCtx = core.WithTokenLimits(runCtx, core.TokenLimits{OutputTokens: child.outputLimit()})
+	runCtx = scopedChildContext(runCtx, mem, child.ModelName())
+
+	res, err := child.agent.Run(runCtx, mem, task, nil)
+	if err != nil {
+		return "", failed(err)
+	}
+	if res.FinalResult != nil {
+		out, err := json.Marshal(res.FinalResult)
+		return string(out), err
+	}
+	return res.Text, nil
+}
+
 func newDelegateTool(rt *Runtime, maxDepth int) tool.Tool {
+	return buildDelegateTool(rt, maxDepth, nil, true)
+}
+
+func newNamedDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec) tool.Tool {
+	return buildDelegateTool(rt, maxDepth, specs, false)
+}
+
+// buildDelegateTool delegates to the subagents in specs, already in rt.subagents,
+// and with generic also to one without a name, which has the caller's tools. The
+// model learns who they are from the schema alone: names in the enum, purpose in
+// the description.
+func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec, generic bool) tool.Tool {
 	schema := tool.ToolSchema{
-		Name: "delegate",
-		Description: "Delegates a sub-task to a sub-agent with fresh memory and the same tools. " +
-			"Use it to isolate focused work (research, a narrow edit) without bloating your context. " +
-			"'task' is what to do; 'instructions' (optional) is the sub-agent's system prompt. " +
-			"Returns the final response from the sub-agent.",
+		Name:        "delegate",
+		Description: genericDelegateDescription,
 		InputSchema: tool.InputSchema{
 			Type: "object",
 			Properties: map[string]tool.PropertySchema{
-				"task":         {Type: "string", Description: "The sub-task to be performed by the sub-agent."},
-				"instructions": {Type: "string", Description: "The sub-agent's system prompt (optional)."},
+				"task": {Type: "string", Description: "The sub-task to be performed by the sub-agent."},
 			},
 			Required: []string{"task"},
 		},
 	}
+	props := schema.InputSchema.Properties
+	if generic {
+		props["instructions"] = tool.PropertySchema{Type: "string", Description: "The sub-agent's system prompt (optional)."}
+	}
+	if len(specs) > 0 {
+		names := make([]string, 0, len(specs))
+		for _, spec := range specs {
+			names = append(names, spec.Name)
+		}
+		props["agent"] = tool.PropertySchema{Type: "string", Description: "The name of the sub-agent to delegate to.", Enum: &tool.EnumValues{Values: names}}
+		schema.Description = namedDelegateDescription(specs)
+		if generic {
+			props["instructions"] = tool.PropertySchema{Type: "string", Description: "The system prompt of a sub-agent without a name (optional). Not used with 'agent'."}
+			schema.Description += "\nWithout 'agent', a generic sub-agent with your same tools does the task; 'instructions' is its system prompt."
+		} else {
+			schema.InputSchema.Required = []string{"agent", "task"}
+		}
+	}
 
-	tool := tool.New(schema, core.RiskNone, func(ctx context.Context, input map[string]any) (string, error) {
+	return tool.New(schema, core.RiskNone, func(ctx context.Context, input map[string]any) (string, error) {
+		c := rt.chainFrom(ctx, maxDepth)
 		depth := depthFrom(ctx)
-
-		if depth >= maxDepth {
-			return "", fmt.Errorf("delegate: max depth reached (%d), no further delegation.", maxDepth)
+		if depth >= c.limit {
+			return "", fmt.Errorf("delegate: max depth reached (%d), no further delegation.", c.limit)
 		}
 
 		task, _ := input["task"].(string)
-		if task == "" {
-			return "", fmt.Errorf("delegate: task is required.")
-		}
-
-		instructions, _ := input["instructions"].(string)
-
-		child := rt.spawnChild()
-		mem := core.NewInMemory()
-
-		if instructions != "" {
-			mem.Add(core.Message{
-				Role:    core.RoleSystem,
-				Content: []core.ContentBlock{core.TextBlock{Text: instructions}},
-			})
-		}
-
-		childCtx := withDepth(ctx, depth+1)
-		childCtx = scopedChildContext(childCtx, mem, rt.ModelName())
-
-		res, err := child.Run(childCtx, mem, task, nil)
-		if err != nil {
-			return "", fmt.Errorf("delegate: sub-agent error: %w", err)
-		}
-
-		return res.Text, nil
-	})
-
-	return tool
-}
-
-// newNamedDelegateTool delegates to the subagents declared in the manifest. The model
-// learns who they are from the schema alone: names in the enum, purpose in the description.
-func newNamedDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec) tool.Tool {
-	names := make([]string, 0, len(specs))
-	for _, spec := range specs {
-		names = append(names, spec.Name)
-	}
-
-	schema := tool.ToolSchema{
-		Name:        "delegate",
-		Description: namedDelegateDescription(specs),
-		InputSchema: tool.InputSchema{
-			Type: "object",
-			Properties: map[string]tool.PropertySchema{
-				"task":  {Type: "string", Description: "The sub-task to be performed by the sub-agent."},
-				"agent": {Type: "string", Description: "The name of the sub-agent to delegate to.", Enum: &tool.EnumValues{Values: names}},
-			},
-			Required: []string{"agent", "task"},
-		},
-	}
-
-	tool := tool.New(schema, core.RiskNone, func(ctx context.Context, input map[string]any) (string, error) {
-		depth := depthFrom(ctx)
-
-		if depth >= maxDepth {
-			return "", fmt.Errorf("delegate: max depth reached (%d), no further delegation.", maxDepth)
-		}
-
 		name, _ := input["agent"].(string)
-		task, _ := input["task"].(string)
-		if task == "" || name == "" {
+		switch {
+		case task == "" && generic:
+			return "", fmt.Errorf("delegate: task is required.")
+		case !generic && (task == "" || name == ""):
 			return "", fmt.Errorf("delegate: task and agent are required.")
 		}
 
-		child, spec, err := rt.spawnNamed(name)
-		if err != nil {
-			return "", fmt.Errorf("delegate: %w", err)
+		var child *core.Agent
+		var prompt, model string
+		if name == "" || len(specs) == 0 {
+			child, model = rt.spawnChild(), rt.ModelName()
+			prompt, _ = input["instructions"].(string)
+		} else {
+			if sa := rt.subagents[name]; sa.File != "" {
+				out, err := rt.callAgent(ctx, sa, task, c)
+				if err != nil {
+					return "", fmt.Errorf("delegate: agent %q: %w", name, err)
+				}
+				return out, nil
+			}
+			a, spec, err := rt.spawnNamed(name)
+			if err != nil {
+				return "", fmt.Errorf("delegate: %w", err)
+			}
+			child, prompt, model = a, spec.Prompt, spec.Model
 		}
 
 		mem := core.NewInMemory()
-
-		if spec.Prompt != "" {
+		if prompt != "" {
 			mem.Add(core.Message{
 				Role:    core.RoleSystem,
-				Content: []core.ContentBlock{core.TextBlock{Text: spec.Prompt}},
+				Content: []core.ContentBlock{core.TextBlock{Text: prompt}},
 			})
 		}
 
 		childCtx := withDepth(ctx, depth+1)
-		childCtx = scopedChildContext(childCtx, mem, spec.Model)
+		childCtx = scopedChildContext(childCtx, mem, model)
 
 		res, err := child.Run(childCtx, mem, task, nil)
 		if err != nil {
 			return "", fmt.Errorf("delegate: sub-agent error: %w", err)
 		}
-
 		return res.Text, nil
 	})
-
-	return tool
 }
+
+const genericDelegateDescription = "Delegates a sub-task to a sub-agent with fresh memory and the same tools. " +
+	"Use it to isolate focused work (research, a narrow edit) without bloating your context. " +
+	"'task' is what to do; 'instructions' (optional) is the sub-agent's system prompt. " +
+	"Returns the final response from the sub-agent."
 
 // namedDelegateDescription lists one subagent per line; a description written over
 // several lines in the YAML is folded, so it cannot break the list.

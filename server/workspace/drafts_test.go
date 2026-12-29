@@ -82,3 +82,37 @@ func TestDraft_AnInvalidTextIsRefusedWithItsProblems(t *testing.T) {
 		t.Errorf("a folder outside the working directory: %d", code)
 	}
 }
+
+// A draft is an edit of its saved file: an agent that calls that file back is
+// calling the draft, which is already in the chain (M8.5-10).
+func TestDraft_ACycleThroughItsSavedFileIsRefused(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "agents/a.yaml", caller("a", "b.yaml"))
+	write(t, e.dir, "agents/b.yaml", caller("b", "a.yaml"))
+
+	var d Draft
+	text := caller("a", "b.yaml") + "limits: { max_iterations: 7 }\n"
+	if code := e.api("POST", "/api/drafts", `{"text":`+quote(text)+`,"path":"agents/a.yaml"}`, &d); code != 201 {
+		t.Fatalf("create: %d", code)
+	}
+	ws, err := e.dialPath("/api/drafts/"+d.ID+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// b answers with the refusal, and a with what b answered. An a that ran would say "plain answer".
+	got := ws.replyTo("delegate b: delegate a: hello")
+	if !strings.HasPrefix(got, "tool said: tool said: [ERROR]") || strings.Contains(got, "plain answer") {
+		t.Errorf("reply = %q, want b to be refused calling a", got)
+	}
+}
+
+func TestDraft_APathOutsideTheFolderIsRefused(t *testing.T) {
+	e := newAgentEnv(t)
+	for _, path := range []string{"../a.yaml", "/a.yaml", "agents/../../a.yaml"} {
+		var apiErr APIError
+		code := e.api("POST", "/api/drafts", `{"text":`+quote(agentYAML)+`,"path":`+quote(path)+`}`, &apiErr)
+		if code != 400 || !strings.Contains(apiErr.Error, "working directory") {
+			t.Errorf("%s: %d %q, want 400 about the working directory", path, code, apiErr.Error)
+		}
+	}
+}

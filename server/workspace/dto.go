@@ -242,10 +242,12 @@ type TemplateList struct {
 }
 
 // DraftInput starts a trial of a manifest not saved yet. Folder is where it
-// will be saved, relative to the working directory.
+// will be saved, relative to the working directory; Path is the file itself,
+// when known, and wins over Folder.
 type DraftInput struct {
 	Text   string `json:"text"`
 	Folder string `json:"folder,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // Draft is a trial conversation: open /api/drafts/{id}/ws to talk with it.

@@ -239,3 +239,10 @@ it('a problem in YAML that does not parse goes to its line, once CodeMirror has 
 	flushSync();
 	expect(cm.view.gotoLine).toHaveBeenCalledWith(2);
 });
+
+it('starts a trial as an edit of its file, so a cycle through it is seen', async () => {
+	const draft = vi.spyOn(agentsApi, 'draft').mockRejectedValue(new Error('stop here'));
+	mount();
+	click(button('Start trial'));
+	await vi.waitFor(() => expect(draft).toHaveBeenCalledWith(text, '/work', 'agents/helper.yaml'));
+});

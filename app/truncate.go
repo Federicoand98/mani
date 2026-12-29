@@ -26,7 +26,7 @@ func RegisterToolOutputTruncation(rt *Runtime, limit int) {
 		return
 	}
 	rt.toolOutputLimit = limit
-	rt.govern(func(a *core.Agent) { a.Hooks().OnPostToolUse(truncationHook(limit)) })
+	rt.govern(phaseTruncate, func(a *core.Agent) { a.Hooks().OnPostToolUse(truncationHook(limit)) })
 }
 
 func truncationHook(limit int) func(context.Context, *core.PostToolUsePayload) error {

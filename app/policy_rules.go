@@ -52,7 +52,7 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 			}
 			return nil
 		}
-		rt.govern(func(a *core.Agent) { a.Hooks().OnPreToolUse(denyHook) })
+		rt.govern(phaseDecide, func(a *core.Agent) { a.Hooks().OnPreToolUse(denyHook) })
 	}
 
 	if len(mask) > 0 {
@@ -71,7 +71,7 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 
 			return nil
 		}
-		rt.govern(func(a *core.Agent) { a.Hooks().OnPostToolUse(maskHook) })
+		rt.govern(phaseMask, func(a *core.Agent) { a.Hooks().OnPostToolUse(maskHook) })
 	}
 }
 
@@ -120,7 +120,8 @@ func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 
 		return fmt.Errorf("[network policy]: host %q is not in policy.network.allow", host)
 	}
-	rt.govern(func(a *core.Agent) { a.AddPreToolUseHook(hook) })
+	rt.networks = append(rt.networks, spec)
+	rt.govern(phaseNetwork, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 }
 
 func serializeInput(in map[string]any) string {
@@ -128,7 +129,28 @@ func serializeInput(in map[string]any) string {
 	return string(b)
 }
 
-func hostAllowedFunc(spec manifest.NetworkSpec) func(string) bool {
+// hostAllowedFunc allows a host when every one of specs does.
+func hostAllowedFunc(specs []manifest.NetworkSpec) func(string) bool {
+	var checks []func(string) bool
+	for _, spec := range specs {
+		if f := networkAllows(spec); f != nil {
+			checks = append(checks, f)
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	return func(host string) bool {
+		for _, ok := range checks {
+			if !ok(host) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+func networkAllows(spec manifest.NetworkSpec) func(string) bool {
 	if len(spec.Allow) == 0 && len(spec.Deny) == 0 {
 		return nil
 	}

@@ -20,6 +20,9 @@ type Spec struct {
 	// File is the path Load read the manifest from, as it was given. It is
 	// not a key of the manifest: runs record it to say which agent ran.
 	File string `yaml:"-"`
+	// Path is the absolute path of that file, "" for a text without one. It
+	// tells one agent from another when they call each other; File is a label.
+	Path string `yaml:"-"`
 
 	Identity      IdentitySpec      `yaml:"identity"`
 	Capabilities  CapabilitiesSpec  `yaml:"capabilities"`
@@ -250,8 +253,15 @@ func Load(path string) (Spec, error) {
 		return Spec{}, err
 	}
 	spec.resolveAgents(filepath.Dir(path), path)
-	spec.File = path
+	spec.File, spec.Path = path, absolute(path)
 	return spec, spec.Validate()
+}
+
+func absolute(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 // parse decodes a manifest: unknown fields, ${VAR}, defaults and !include. It

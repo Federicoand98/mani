@@ -15,6 +15,13 @@ library.
 
 ### Added
 
+- **A subagent can be another agent.** `subagents: [{ agent: ./reviewer.yaml }]` makes `delegate` run
+  that manifest with its own prompt, model, tools, workspace and limits; its name and description
+  come from the file when they are not written. The file is read at every delegation. A `deny` of any
+  caller holds for the agent it calls, whose own policy holds too, and the run stays in the caller's
+  journal. An agent already running in the chain cannot be called again, and the strictest
+  `limits.subagent_depth` wins. For library users, `app.WithAgents` gives `app.Build` a source of
+  agents to offer beyond those in the manifest.
 - **Hosted MCP servers.** A `capabilities.mcp` entry with `url` speaks Streamable HTTP, falling
   back to HTTP+SSE when the server answers 400, 404 or 405; the log (`--verbose`) says which transport was used.
   `headers:` sends a map of headers (values may use `${VAR}`) to the server's host only; `tools:`
@@ -247,6 +254,9 @@ library.
 
 ### Changed
 
+- **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
+  in all, waits for a permission included. The timeout still limits each tool the subagent uses;
+  `limits.max_duration` and `limits.max_iterations` bound the delegation.
 - **Breaking: hosted MCP servers are network tools.** The tools of a server with `url` default to
   the `network` risk level (they were `execute`). With a `policy.network.allow` list, the server's
   host must be on it: a manifest that worked before without it now fails `mani validate`. A server
@@ -295,6 +305,8 @@ library.
 
 ### Fixed
 
+- **A subagent's tokens count once.** With `context.compaction.mode: summary` they were added twice to
+  `limits.max_tokens`, which stopped the run early.
 - **`delegate` tells the model which subagents exist.** With `capabilities.subagents`, the tool now
   lists each declared name with its description and restricts `agent` to those names. Before, the
   model had to guess them, and was offered an `instructions` argument that did nothing.

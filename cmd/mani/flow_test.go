@@ -115,8 +115,17 @@ type fakeLLM struct {
 	inFlight, maxInFlight atomic.Int64
 	delay                 time.Duration
 	failing               atomic.Bool
-	fail                  func(task string) bool           // HTTP 500 when failing is set and this returns true
-	reply                 func(task string) map[string]any // respond arguments; the default labels the task
+	fail                  func(task string) bool               // HTTP 500 when failing is set and this returns true
+	reply                 func(task string) map[string]any     // respond arguments; the default labels the task
+	message               func(req fakeRequest) map[string]any // the whole assistant message, instead of a respond call
+}
+
+type fakeRequest struct {
+	Model    string `json:"model"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -143,12 +152,7 @@ func (f *fakeLLM) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	time.Sleep(f.delay)
 
-	var req struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		} `json:"messages"`
-	}
+	var req fakeRequest
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &req)
 	task := ""
@@ -174,6 +178,9 @@ func (f *fakeLLM) serve(w http.ResponseWriter, r *http.Request) {
 	msg := map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{
 		{"function": map[string]any{"name": "respond", "arguments": args}},
 	}}
+	if f.message != nil {
+		msg = f.message(req)
+	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": msg, "done": true, "done_reason": "stop",

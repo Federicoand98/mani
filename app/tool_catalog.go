@@ -14,11 +14,14 @@ import (
 
 // ToolDeps: dependencies for a tool that needs to be passed to the tool's constructor
 type ToolDeps struct {
-	Workspace   string
-	Runtime     *Runtime
-	Subagents   []manifest.SubagentSpec
-	Depth       int
-	HostAllowed func(host string) bool
+	Workspace string
+	Runtime   *Runtime
+	Subagents []manifest.SubagentSpec
+	// GenericSubagent lets delegate run without a name even when there are
+	// Subagents: they come from the host, not from the manifest.
+	GenericSubagent bool
+	Depth           int
+	HostAllowed     func(host string) bool
 }
 
 // ToolConstructor: build a tool from the given dependencies
@@ -43,16 +46,8 @@ var toolContructors = map[string]ToolConstructor{
 			return nil, fmt.Errorf("[tool_catalog]: runtime is not available")
 		}
 
-		depth := deps.Depth
-		if depth <= 0 {
-			depth = 5
-		}
-
-		if len(deps.Subagents) == 0 {
-			return newDelegateTool(deps.Runtime, depth), nil
-		}
-
-		return newNamedDelegateTool(deps.Runtime, depth, deps.Subagents), nil
+		return buildDelegateTool(deps.Runtime, subagentDepth(deps.Depth), deps.Subagents,
+			deps.GenericSubagent || len(deps.Subagents) == 0), nil
 	},
 	"fetch": func(deps ToolDeps) (tool.Tool, error) {
 		var opts []fetch.Option

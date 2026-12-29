@@ -18,11 +18,11 @@ func TestAgents_ListShowsWhyTheAgentCannotStart(t *testing.T) {
 	orig := buildAgent
 	t.Cleanup(func() { buildAgent = orig })
 	fail := true
-	buildAgent = func(ctx context.Context, spec manifest.Spec) (*app.Runtime, error) {
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
 		if fail {
 			return nil, errors.New(`mcp server "docs": connection refused`)
 		}
-		return orig(ctx, spec)
+		return orig(ctx, spec, opts...)
 	}
 	acquire := func() {
 		t.Helper()
@@ -80,7 +80,7 @@ func TestAgents_ListDoesNotWaitForAHangingBuild(t *testing.T) {
 	orig := buildAgent
 	t.Cleanup(func() { buildAgent = orig })
 	started, hang := make(chan struct{}), make(chan struct{})
-	buildAgent = func(ctx context.Context, spec manifest.Spec) (*app.Runtime, error) {
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
 		close(started)
 		<-hang
 		return nil, errors.New("gave up")

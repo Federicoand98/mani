@@ -12,32 +12,43 @@ import (
 )
 
 // budgetState: counter PER-RUN. Si azzera ad ogni execute. Subagents run on a
-// context derived from the parent's, so they add to the same counter.
+// context derived from the parent's, so they add to the same counter. An agent
+// called through its manifest has a counter of its own too: its limits count
+// what it uses, the caller's hooks keep counting on the caller's.
 type budgetState struct {
 	mu        sync.Mutex
 	tokens    int
 	toolCalls int
 }
 
-type budgetKey struct{}
+type budgetKey struct{ rt *Runtime }
 
-func budgetFrom(ctx context.Context) *budgetState {
-	bs, _ := ctx.Value(budgetKey{}).(*budgetState)
+func budgetFrom(ctx context.Context, rt *Runtime) *budgetState {
+	bs, _ := ctx.Value(budgetKey{rt}).(*budgetState)
 	return bs
 }
 
 func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 	rt.maxTokens = spec.MaxTokens
 	if spec.MaxTokens > 0 {
-		tokens := func(ctx context.Context, p *core.PostLLMCallPayload) error {
-			bs := budgetFrom(ctx)
+		// Counting and stopping are two hooks: in a chain of agents every budget
+		// counts a reply before one of them stops the run.
+		charge := func(ctx context.Context, p *core.PostLLMCallPayload) error {
+			if bs := budgetFrom(ctx, rt); bs != nil {
+				bs.mu.Lock()
+				bs.tokens += p.Response.Usage.InputTokens + p.Response.Usage.OutputTokens
+				bs.mu.Unlock()
+			}
+			return nil
+		}
 
+		enforce := func(ctx context.Context, _ *core.PostLLMCallPayload) error {
+			bs := budgetFrom(ctx, rt)
 			if bs == nil {
 				return nil
 			}
 
 			bs.mu.Lock()
-			bs.tokens += p.Response.Usage.InputTokens + p.Response.Usage.OutputTokens
 			over := bs.tokens > spec.MaxTokens
 			bs.mu.Unlock()
 
@@ -47,12 +58,13 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 
 			return nil
 		}
-		rt.govern(func(a *core.Agent) { a.Hooks().OnPostLLMCall(tokens) })
+		rt.govern(phaseCharge, func(a *core.Agent) { a.Hooks().OnPostLLMCall(charge) })
+		rt.govern(phaseEnforce, func(a *core.Agent) { a.Hooks().OnPostLLMCall(enforce) })
 	}
 
 	if spec.MaxToolCalls > 0 {
 		count := func(ctx context.Context, ptup *core.PreToolUsePayload) error {
-			if bs := budgetFrom(ctx); bs != nil {
+			if bs := budgetFrom(ctx, rt); bs != nil {
 				bs.mu.Lock()
 				bs.toolCalls++
 				bs.mu.Unlock()
@@ -61,7 +73,7 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 		}
 
 		check := func(ctx context.Context, plp *core.PreLLMCallPayload) error {
-			bs := budgetFrom(ctx)
+			bs := budgetFrom(ctx, rt)
 			if bs == nil {
 				return nil
 			}
@@ -76,10 +88,8 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 
 			return nil
 		}
-		rt.govern(func(a *core.Agent) {
-			a.Hooks().OnPreToolUse(count)
-			a.Hooks().OnPreLLMCall(check)
-		})
+		rt.govern(phaseCharge, func(a *core.Agent) { a.Hooks().OnPreToolUse(count) })
+		rt.govern(phaseEnforce, func(a *core.Agent) { a.Hooks().OnPreLLMCall(check) })
 	}
 }
 

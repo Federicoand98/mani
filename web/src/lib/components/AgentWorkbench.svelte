@@ -38,7 +38,7 @@
 
 	let fieldErrors = $state<string[]>([]);
 	let preview = $state<'trial' | 'yaml'>('trial');
-	let trial = $state<{ text: string; folder: string; epoch: number } | null>(null);
+	let trial = $state<{ text: string; folder: string; path: string; epoch: number } | null>(null);
 	let starting = $state(false);
 	let workedText = $state('');
 	let workedFolder = $state('');
@@ -91,7 +91,7 @@
 		try {
 			const draft = await validated();
 			if (draft) {
-				trial = { text: draft.text, folder: draft.folder, epoch: ++epoch };
+				trial = { text: draft.text, folder: draft.folder, path: draft.destination, epoch: ++epoch };
 				workedText = ''; workedFolder = ''; preview = 'trial';
 			}
 		} finally { starting = false; }
@@ -159,7 +159,7 @@
 				{#if staleTrial}<p class="trial-note">Settings changed. Apply changes for a new trial.</p>{/if}
 				{#key trial.epoch}
 					{@const snapshot = trial}
-					<TrialChat text={snapshot.text} folder={snapshot.folder} who={new Manifest(snapshot.text).str(['identity', 'name'])} onbusy={(b) => (trialBusy = b)} onworked={() => { workedText = snapshot.text; workedFolder = snapshot.folder; }} />
+					<TrialChat text={snapshot.text} folder={snapshot.folder} path={snapshot.path} who={new Manifest(snapshot.text).str(['identity', 'name'])} onbusy={(b) => (trialBusy = b)} onworked={() => { workedText = snapshot.text; workedFolder = snapshot.folder; }} />
 				{/key}
 				{#if worked}<p class="trial-note success" role="status">Your agent works.</p>{/if}
 			{:else}

@@ -18,7 +18,7 @@
 
 	// A trial of an agent that is not saved yet (M4-4): a real conversation, tools
 	// and approvals included, that mani keeps in memory and drops at the end.
-	let { text, folder, who, onworked, onbusy }: { text: string; folder: string; who: string; onworked: () => void; onbusy?: (busy: boolean) => void } = $props();
+	let { text, folder, path = '', who, onworked, onbusy }: { text: string; folder: string; path?: string; who: string; onworked: () => void; onbusy?: (busy: boolean) => void } = $props();
 
 	type Entry = { kind: 'user'; text: string } | { kind: 'reply'; segments: Segment[]; error: string };
 	let history = $state<Entry[]>([]);
@@ -36,7 +36,7 @@
 
 	onMount(async () => {
 		try {
-			const d = await agentsApi.draft(text, folder);
+			const d = await agentsApi.draft(text, folder, path);
 			if (destroyed) {
 				await agentsApi.endDraft(d.id);
 				return;

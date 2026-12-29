@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,14 +27,34 @@ type daemonOptions struct {
 	approvals *Approvals
 }
 
+type BuildOption func(*buildOptions)
+
+type buildOptions struct {
+	agents AgentSource
+	caller *Runtime // nil unless delegate builds the agent
+}
+
+// calledBy builds an agent that caller delegates to: the network policies of the
+// chain hold from the start, the rest of its governance with adoptGovernance.
+func calledBy(caller *Runtime) BuildOption {
+	return func(o *buildOptions) {
+		o.caller = caller
+	}
+}
+
+// WithAgents gives the agent the other agents src offers, next to the
+// subagents of its manifest, and loads every called manifest through src.
+func WithAgents(src AgentSource) BuildOption {
+	return func(o *buildOptions) {
+		o.agents = src
+	}
+}
+
 // Build builds a new Runtime from the given manifest.Spec.
-func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
-	// Temporary, until delegate can run another manifest (M8.5-3): without this
-	// the subagent would run with the caller's model and tools, and no prompt.
-	for i, sa := range spec.Capabilities.Subagents {
-		if sa.Agent != "" {
-			return nil, fmt.Errorf("build: capabilities.subagents[%d].agent %q: running another manifest as a subagent is not supported yet", i, sa.Agent)
-		}
+func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Runtime, err error) {
+	o := buildOptions{agents: fileAgents{}}
+	for _, opt := range opts {
+		opt(&o)
 	}
 
 	base, err := config.Load()
@@ -58,20 +80,25 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 		return nil, fmt.Errorf("[builder]: identity.provider %q: %w", spec.Identity.Provider, err)
 	}
 
+	var inherited []manifest.NetworkSpec
+	if o.caller != nil {
+		rt.called, inherited = true, o.caller.networks
+	}
+	rt.path, rt.agents, rt.build = spec.Path, o.agents, Build
 	// i subagent vanno noti PRIMA di costruire il tool delegate (gli servono i nomi per l'enum)
-	if len(spec.Capabilities.Subagents) > 0 {
-		rt.subagents = make(map[string]manifest.SubagentSpec, len(spec.Capabilities.Subagents))
-		for _, sa := range spec.Capabilities.Subagents {
-			rt.subagents[sa.Name] = sa
-		}
+	subagents := withHostAgents(spec, o.agents.Agents())
+	rt.subagents = make(map[string]manifest.SubagentSpec, len(subagents))
+	for _, sa := range subagents {
+		rt.subagents[sa.Name] = sa
 	}
 
 	deps := ToolDeps{
-		Workspace:   ws,
-		Runtime:     rt,
-		Subagents:   spec.Capabilities.Subagents,
-		Depth:       spec.Limits.SubagentDepth,
-		HostAllowed: hostAllowedFunc(spec.Policy.Network),
+		Workspace:       ws,
+		Runtime:         rt,
+		Subagents:       subagents,
+		GenericSubagent: len(spec.Capabilities.Subagents) == 0,
+		Depth:           spec.Limits.SubagentDepth,
+		HostAllowed:     hostAllowedFunc(append(slices.Clone(inherited), spec.Policy.Network)),
 	}
 
 	// 1. tool
@@ -89,7 +116,10 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("build: tool %q: %w", ref.Name, err)
 		}
-		if toolTimeout > 0 {
+		// A delegation is a whole run: its own limits bound it, and each tool
+		// the subagent uses has its timeout.
+		isDelegate := ref.Name == "delegate" && !ref.IsSubprocess()
+		if toolTimeout > 0 && !isDelegate {
 			t = withToolTimeout(t, toolTimeout)
 		}
 		if err := rt.addTool(t, fmt.Sprintf("capabilities.tools[%d]", i)); err != nil {
@@ -135,7 +165,7 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 			return nil, fmt.Errorf("build: journal: %w", err)
 		}
 		rt.journal = j
-		rt.govern(func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
+		rt.govern(phaseObserve, func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
 		rt.limitsInfo = journal.Limits{MaxTokens: spec.Limits.MaxTokens, MaxToolCalls: spec.Limits.MaxToolCalls,
 			MaxIterations: cfg.MaxIterations, MaxDuration: spec.Limits.MaxDuration}
 	}
@@ -162,6 +192,9 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 		RegisterPolicyRules(rt, spec.Policy)
 	}
 
+	for _, n := range inherited {
+		RegisterNetworkPolicy(rt, n)
+	}
 	if len(spec.Policy.Network.Allow) > 0 || len(spec.Policy.Network.Deny) > 0 {
 		RegisterNetworkPolicy(rt, spec.Policy.Network)
 	}
@@ -169,7 +202,7 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 	// After the redaction rules: see RegisterToolOutputTruncation.
 	RegisterToolOutputTruncation(rt, DefaultToolOutputLimit)
 	if j != nil {
-		rt.govern(func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
+		rt.govern(phaseRecord, func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
 	}
 
 	// 4. limits
@@ -181,7 +214,13 @@ func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
 	}
 
 	// 8. MCP
+	callersAllow := hostAllowedFunc(inherited)
 	for _, m := range spec.Capabilities.MCP {
+		// Before connecting, which already sends the server its headers, and
+		// whatever risk the manifest gives its tools.
+		if u, err := url.Parse(m.URL); m.URL != "" && callersAllow != nil && (err != nil || !callersAllow(u.Hostname())) {
+			return nil, fmt.Errorf("build: mcp server %q: its host is not allowed by policy.network of an agent that calls this one", m.Name)
+		}
 		if err := rt.AddMCPServer(ctx, mcp.ServerSpec{
 			Name: m.Name, Command: m.Command, Args: m.Args, URL: m.URL,
 			Headers: m.Headers, Tools: m.Tools, Risk: mcpRisk(m),
@@ -340,7 +379,7 @@ func registerToolsPolicy(rt *Runtime, policy map[string]manifest.RiskPolicy) {
 	rt.permission = NewPermissionManager()
 	rt.permission.record = rt.recordPermission
 	mgr := rt.permission // children share the parent's manager: one AllowAlways, one journal
-	rt.govern(func(a *core.Agent) { a.AddPreToolUseHook(manifestPolicyHook(policy, mgr, rt)) })
+	rt.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(manifestPolicyHook(policy, mgr, rt)) })
 }
 
 func manifestPolicyHook(policy map[string]manifest.RiskPolicy, mgr *PermissionManager, rt *Runtime) core.PreToolUseHook {

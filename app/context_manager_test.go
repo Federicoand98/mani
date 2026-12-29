@@ -9,6 +9,7 @@ import (
 
 	"github.com/Federicoand98/mani/config"
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/session"
 	"github.com/Federicoand98/mani/tool"
 )
@@ -206,7 +207,7 @@ func TestManagedContextFailurePreservesCheckpoint(t *testing.T) {
 				st.persist = func() error { return errors.New("disk full") }
 			case "budget":
 				rt.maxTokens = 10
-				ctx = context.WithValue(ctx, budgetKey{}, &budgetState{tokens: 10})
+				ctx = context.WithValue(ctx, budgetKey{rt}, &budgetState{tokens: 10})
 			}
 			_, err := rt.agent.Client.Send(ctx, history, nil, nil)
 			if err == nil {
@@ -475,5 +476,30 @@ func TestLegacyCounterDoesNotIntroduceMetadataGuards(t *testing.T) {
 		if f.primary != 1 || st.session.Context.InputBudget != 0 {
 			t.Fatal("passive metadata changed legacy execution")
 		}
+	}
+}
+
+// Summary mode reports a subagent's tokens itself, but only the inherited hook
+// charges them: counted twice, max_tokens would stop a run at half its value.
+func TestManagedContextChargesASubagentOnce(t *testing.T) {
+	f := &contextFake{}
+	f.send = func(_ context.Context, m []core.Message, _ []core.ToolDefinition, _ core.TokenHandler) (core.LLMResponse, error) {
+		if f.calls == 1 {
+			return core.WithUsage(core.RespToolCall("d1", "delegate", map[string]any{"task": "do it"}), 100, 10), nil
+		}
+		return contextReply("done"), nil
+	}
+	rt, _, _ := managedFixture(f, 100000, nil)
+	rt.current = session.New("model")
+	RegisterBudget(rt, manifest.LimitsSpec{MaxTokens: 330}) // three replies of 110
+	RegisterSubagents(rt, 1)
+
+	for ev := range rt.Execute(t.Context(), "go") {
+		if p, ok := ev.Payload.(ErrorPayload); ok {
+			t.Fatalf("the run stopped: %v", p.Err)
+		}
+	}
+	if f.calls != 3 {
+		t.Errorf("calls = %d, want 3", f.calls)
 	}
 }

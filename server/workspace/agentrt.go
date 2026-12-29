@@ -113,7 +113,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 	}
 	s.anchor(&spec)
 	spec.File = rel // the runs of this agent say which file it was
-	rt, err := buildAgent(ctx, spec)
+	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s}))
 	if err != nil {
 		err = fmt.Errorf("the agent %s cannot start: %w", rel, err)
 		if ctx.Err() == nil { // not a console or daemon shutting down
@@ -180,6 +180,21 @@ func (a *agentRuntimes) close() {
 		e.rt.Close()
 		delete(a.m, k)
 	}
+}
+
+// calledAgents loads the agents another one delegates to, ready to run in the
+// working folder like the ones opened directly.
+type calledAgents struct{ s *Server }
+
+func (calledAgents) Agents() []app.AgentRef { return nil }
+
+func (c calledAgents) Load(file string) (manifest.Spec, error) {
+	spec, err := manifest.Load(file)
+	if err != nil {
+		return spec, err
+	}
+	c.s.anchor(&spec)
+	return spec, nil
 }
 
 // anchor makes the relative paths of a manifest count from the working folder,

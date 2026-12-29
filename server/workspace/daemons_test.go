@@ -267,11 +267,11 @@ func TestDaemons_AFailedStartIsRetriedWithoutASave(t *testing.T) {
 	t.Cleanup(func() { buildAgent = orig })
 	var fail atomic.Bool
 	fail.Store(true)
-	buildAgent = func(ctx context.Context, spec manifest.Spec) (*app.Runtime, error) {
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
 		if fail.Load() {
 			return nil, errors.New("provider down")
 		}
-		return orig(ctx, spec)
+		return orig(ctx, spec, opts...)
 	}
 	e.srv.daemons.scan()
 	eventually(t, "a error", func() bool {
@@ -307,7 +307,7 @@ func TestDaemons_AFailedStartWaitsForTheQueueBackoff(t *testing.T) {
 	orig := buildAgent
 	t.Cleanup(func() { buildAgent = orig })
 	var builds atomic.Int32
-	buildAgent = func(context.Context, manifest.Spec) (*app.Runtime, error) {
+	buildAgent = func(context.Context, manifest.Spec, ...app.BuildOption) (*app.Runtime, error) {
 		builds.Add(1)
 		return nil, errors.New(`mcp server "docs": connection refused`)
 	}

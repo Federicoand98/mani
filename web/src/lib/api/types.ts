@@ -257,11 +257,13 @@ export interface TemplateList {
 }
 /**
  * DraftInput starts a trial of a manifest not saved yet. Folder is where it
- * will be saved, relative to the working directory.
+ * will be saved, relative to the working directory; Path is the file itself,
+ * when known, and wins over Folder.
  */
 export interface DraftInput {
   text: string;
   folder?: string;
+  path?: string;
 }
 /**
  * Draft is a trial conversation: open /api/drafts/{id}/ws to talk with it.

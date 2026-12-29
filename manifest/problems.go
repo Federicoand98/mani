@@ -43,6 +43,9 @@ func check(data []byte, baseDir, path string) (Spec, []Problem) {
 	if err != nil {
 		return spec, parseProblems(err)
 	}
+	if path != "" {
+		spec.Path = absolute(path)
+	}
 	spec.resolveAgents(baseDir, path)
 	ps := spec.Problems()
 	for i := range ps {

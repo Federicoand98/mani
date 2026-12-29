@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -48,13 +49,19 @@ type Runtime struct {
 	toolFrom        map[string]string // tool name -> who defined it, for duplicate errors (see addTool)
 	toolHost        map[string]string // tool name -> host of its MCP server's url, for policy.network
 	subagents       map[string]manifest.SubagentSpec
-	governance      []func(*core.Agent) // hooks every subagent inherits, in order: see govern
-	journal         journal.Journal
-	agentInfo       journal.Agent  // who runs, for the journal and parked approvals
-	limitsInfo      journal.Limits // the limits in force, for the journal
-	cancel          context.CancelFunc
-	clientErr       error      // != nil if provider is not available
-	mu              sync.Mutex // protege l'accesso a cancel
+	path            string      // of the manifest, "" when it has no file: see chain
+	agents          AgentSource // loads the manifests delegate calls
+	// build is Build: naming it in a tool constructor is an initialization cycle.
+	build      func(context.Context, manifest.Spec, ...BuildOption) (*Runtime, error)
+	governance []governor             // hooks every subagent inherits, in order: see govern
+	called     bool                   // by another agent: govern waits for adoptGovernance
+	networks   []manifest.NetworkSpec // policy.network in force, the callers' included
+	journal    journal.Journal
+	agentInfo  journal.Agent  // who runs, for the journal and parked approvals
+	limitsInfo journal.Limits // the limits in force, for the journal
+	cancel     context.CancelFunc
+	clientErr  error      // != nil if provider is not available
+	mu         sync.Mutex // protege l'accesso a cancel
 }
 
 type runIDKey struct{}
@@ -138,21 +145,61 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 func (r *Runtime) UsePermissionManager() *Runtime {
 	r.permission = NewPermissionManager()
 	hook := r.permission.Hook()
-	r.govern(func(a *core.Agent) { a.AddPreToolUseHook(hook) })
+	r.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 	return r
 }
 
 // govern installs a governance hook (policy, budget, journal, truncation) on the
 // agent and records it, so that every subagent spawned later gets the same chain
 // in the same order: a child must never be allowed what its parent is denied.
-func (r *Runtime) govern(install func(*core.Agent)) {
-	install(r.agent)
-	r.governance = append(r.governance, install)
+func (r *Runtime) govern(phase governPhase, install func(*core.Agent)) {
+	if !r.called {
+		install(r.agent)
+	}
+	r.governance = append(r.governance, governor{phase, install})
+}
+
+// governPhase orders the hooks of a chain of agents, each with its own policy.
+// Every phase ends for the whole chain before the next one starts: a call is in
+// the journal before a policy refuses it, a secret is masked before a result is
+// cut, a reply is on every budget before one of them stops the run.
+type governPhase int
+
+const (
+	phaseObserve governPhase = iota
+	phaseDecide
+	phaseNetwork // not inherited by a called agent: see adoptGovernance
+	phaseMask
+	phaseTruncate
+	phaseRecord
+	phaseCharge
+	phaseEnforce
+)
+
+type governor struct {
+	phase   governPhase
+	install func(*core.Agent)
+}
+
+// adoptGovernance puts r, just built to be called by caller, under the hooks of
+// the whole chain. The network policies of the callers are left out: Build gave
+// them to r already, since only r knows the host of its MCP servers.
+func (r *Runtime) adoptGovernance(caller *Runtime) {
+	var all []governor
+	for _, g := range caller.governance {
+		if g.phase != phaseNetwork {
+			all = append(all, g)
+		}
+	}
+	all = append(all, r.governance...)
+	slices.SortStableFunc(all, func(a, b governor) int { return int(a.phase - b.phase) })
+	r.governance = all
+	r.inheritGovernance(r.agent)
 }
 
 func (r *Runtime) inheritGovernance(child *core.Agent) {
-	for _, install := range r.governance {
-		install(child)
+	for _, g := range r.governance {
+		g.install(child)
 	}
 }
 
@@ -392,13 +439,9 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 	}
 
 	runID := newRunID()
-	output := r.cfg.MaxOutputTokens
-	if output == 0 {
-		output = 4096
-	}
-	runCtx = core.WithTokenLimits(runCtx, core.TokenLimits{OutputTokens: output})
+	runCtx = core.WithTokenLimits(runCtx, core.TokenLimits{OutputTokens: r.outputLimit()})
 	runCtx = context.WithValue(runCtx, runIDKey{}, runID)
-	runCtx = context.WithValue(runCtx, budgetKey{}, &budgetState{})
+	runCtx = context.WithValue(runCtx, budgetKey{r}, &budgetState{})
 	source := sourceFrom(ctx)
 
 	em := &channelEmitter{ch: ch, thinking: r.thinkingEnabled}
@@ -479,6 +522,14 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 	}()
 
 	return ch, cancel
+}
+
+// outputLimit is the most tokens one reply may have.
+func (r *Runtime) outputLimit() int {
+	if r.cfg.MaxOutputTokens == 0 {
+		return 4096
+	}
+	return r.cfg.MaxOutputTokens
 }
 
 func (r *Runtime) Execute(ctx context.Context, input string, attachments ...core.ContentBlock) <-chan Event {

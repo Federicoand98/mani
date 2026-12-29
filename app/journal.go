@@ -127,10 +127,8 @@ func (r *Runtime) recordGovernance(ctx context.Context, action, tool, label stri
 // records will show results before they were rewritten.
 func RegisterJournal(rt *Runtime, j journal.Journal) {
 	rt.journal = j
-	rt.govern(func(a *core.Agent) {
-		attachJournalHooks(a.Hooks(), j)
-		attachJournalResults(a.Hooks(), j)
-	})
+	rt.govern(phaseObserve, func(a *core.Agent) { attachJournalHooks(a.Hooks(), j) })
+	rt.govern(phaseRecord, func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
 }
 
 // recordPermission writes the Decision on an "ask" in the journal.

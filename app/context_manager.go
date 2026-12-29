@@ -399,13 +399,9 @@ func (c *contextClient) Send(ctx context.Context, incoming []core.Message, tools
 	if err := st.publish(messages, "ready", false); err != nil {
 		return resp, err
 	}
-	if depthFrom(ctx) > 0 {
-		if st.emit != nil {
-			st.emit(Event{Type: EventUsage, Payload: UsagePayload{Input: resp.Usage.InputTokens, Output: resp.Usage.OutputTokens}})
-		}
-		if err := c.rt.chargeUsage(ctx, resp.Usage); err != nil {
-			return resp, err
-		}
+	// The budget is not charged here: the hooks a subagent inherits do it.
+	if depthFrom(ctx) > 0 && st.emit != nil {
+		st.emit(Event{Type: EventUsage, Payload: UsagePayload{Input: resp.Usage.InputTokens, Output: resp.Usage.OutputTokens}})
 	}
 	return resp, nil
 }
@@ -693,7 +689,7 @@ func (c *contextClient) ModelInfo(ctx context.Context) (core.ModelLimits, error)
 }
 
 func (r *Runtime) checkAuxBudget(ctx context.Context) error {
-	if bs := budgetFrom(ctx); bs != nil && r.maxTokens > 0 {
+	if bs := budgetFrom(ctx, r); bs != nil && r.maxTokens > 0 {
 		bs.mu.Lock()
 		defer bs.mu.Unlock()
 		if bs.tokens >= r.maxTokens {
@@ -722,7 +718,7 @@ func (r *Runtime) chargeUsage(ctx context.Context, u core.TokenUsage) error {
 	if u.InputTokens < 0 || u.OutputTokens < 0 {
 		return fmt.Errorf("context: provider reported negative token usage")
 	}
-	if bs := budgetFrom(ctx); bs != nil {
+	if bs := budgetFrom(ctx, r); bs != nil {
 		bs.mu.Lock()
 		defer bs.mu.Unlock()
 		bs.tokens += u.InputTokens + u.OutputTokens

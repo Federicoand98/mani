@@ -24,7 +24,7 @@ import (
 
 // agentOllama plays a model that uses tools: "read" in the message asks for
 // read(notes.txt), "run" for bash(echo hi); after a tool result it answers
-// "tool said: <result>".
+// "tool said: <result>". "delegate NAME: TASK" delegates TASK to NAME.
 func agentOllama(t *testing.T) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tags" {
@@ -48,6 +48,9 @@ func agentOllama(t *testing.T) string {
 		switch {
 		case last.Role == "tool":
 			msg["content"] = "tool said: " + strings.TrimSpace(last.Content)
+		case strings.HasPrefix(last.Content, "delegate "):
+			name, task, _ := strings.Cut(strings.TrimPrefix(last.Content, "delegate "), ": ")
+			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": "delegate", "arguments": map[string]any{"agent": name, "task": task}}}}
 		case strings.Contains(last.Content, "read"):
 			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": "read", "arguments": map[string]any{"path": "notes.txt"}}}}
 		case strings.Contains(last.Content, "run"):
@@ -253,12 +256,12 @@ func TestAgentChat_TheRuntimeIsSharedUntilFileOrSettingsChange(t *testing.T) {
 	var builds atomic.Int32
 	orig := buildAgent
 	t.Cleanup(func() { buildAgent = orig })
-	buildAgent = func(ctx context.Context, spec manifest.Spec) (*app.Runtime, error) {
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
 		builds.Add(1)
 		if !filepath.IsAbs(spec.Capabilities.Workspace) {
 			t.Errorf("workspace not anchored to the folder: %q", spec.Capabilities.Workspace)
 		}
-		return orig(ctx, spec)
+		return orig(ctx, spec, opts...)
 	}
 
 	say := func(c Conversation) {
@@ -465,5 +468,50 @@ func journalOriginCase(t *testing.T, decision, want string) {
 	})
 	if !found {
 		t.Errorf("no permission event %s under %s/runs", want, e.dir)
+	}
+}
+
+// caller is an agent that may delegate to the agent in the file cites.
+func caller(name, cites string) string {
+	return "identity: { name: " + name + ", description: d, provider: ollama, model: m }\n" +
+		"capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: " + cites + "\n"
+}
+
+// replyTo sends one message and returns the text of the reply.
+func (s *socket) replyTo(input string) string {
+	s.t.Helper()
+	s.send(wire.ClientMsg{Type: "input", Input: input})
+	msgs := s.collect("done", "error")
+	if last := msgs[len(msgs)-1]; last.Type != "done" {
+		s.t.Fatalf("reply to %q: %+v", input, last)
+	}
+	var text strings.Builder
+	for _, m := range msgs {
+		if m.Type == "token" {
+			text.WriteString(payload(m)["text"].(string))
+		}
+	}
+	return text.String()
+}
+
+// The workspace of a called agent counts from the working folder like that of
+// an agent opened in chat (M3-7), not from where mani web was started.
+func TestAgentChat_ACalledAgentWorksInTheFolder(t *testing.T) {
+	for _, tc := range []struct{ name, workspace, want string }{
+		{"empty", "", "the secret plan"},
+		{"relative", "  workspace: docs\n", "the public plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newAgentEnv(t)
+			write(t, e.dir, "docs/notes.txt", "the public plan\n")
+			write(t, e.dir, "agents/lead.yaml", caller("lead", "helper.yaml"))
+			write(t, e.dir, "agents/helper.yaml", "identity: { name: helper, description: d, provider: ollama, model: m }\n"+
+				"capabilities:\n  tools: [read]\n"+tc.workspace)
+
+			ws := e.mustDial(e.createWithAgent("agents/lead.yaml").ID)
+			if got, want := ws.replyTo("delegate helper: read it"), "tool said: tool said: "; !strings.HasPrefix(got, want) || !strings.Contains(got, tc.want) {
+				t.Errorf("reply = %q, want helper to read %q", got, tc.want)
+			}
+		})
 	}
 }

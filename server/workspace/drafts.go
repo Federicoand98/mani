@@ -3,6 +3,7 @@ package workspace
 import (
 	"net/http"
 
+	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/internal/templates"
 	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/session"
@@ -19,7 +20,8 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 // handleCreateDraft starts a trial conversation with a manifest that is not
 // saved yet (M4-4). It lives in memory only: its Runtime keeps no journal, and
 // its messages never reach .mani/sessions. Folder places the manifest, so its
-// relative paths and !include resolve as they will once saved.
+// relative paths and !include resolve as they will once saved. Path, when the
+// text is an edit of a saved file, wins over Folder.
 func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	var in DraftInput
 	if err := readJSON(r, &in); err != nil {
@@ -35,7 +37,18 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		dir = abs
 	}
-	spec, problems := manifest.Check([]byte(in.Text), dir)
+	var spec manifest.Spec
+	var problems []manifest.Problem
+	if in.Path == "" {
+		spec, problems = manifest.Check([]byte(in.Text), dir)
+	} else {
+		abs, err := s.resolve(in.Path, true)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		spec, problems = manifest.CheckFile([]byte(in.Text), abs)
+	}
 	if len(problems) > 0 {
 		writeJSON(w, http.StatusBadRequest, CheckResult{Problems: toProblems(problems)})
 		return
@@ -43,7 +56,7 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	s.anchor(&spec)
 	spec.Observability.Journal.Enabled = false
 
-	rt, err := buildAgent(s.chats.ctx, spec)
+	rt, err := buildAgent(s.chats.ctx, spec, app.WithAgents(calledAgents{s}))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "the agent cannot start: "+err.Error())
 		return

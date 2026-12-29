@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/tool"
@@ -163,7 +164,17 @@ type headerTransport struct {
 	first   int
 }
 
+// closeTimeout bounds the DELETE that ends a session. It is a courtesy to the
+// server, and the SDK sends it even after the context of Connect ended: one that
+// never answers must not hold whoever closes. A var for the tests.
+var closeTimeout = 2 * time.Second
+
 func (h *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodDelete {
+		ctx, cancel := context.WithTimeout(req.Context(), closeTimeout)
+		defer cancel() // nobody reads the body
+		req = req.WithContext(ctx)
+	}
 	if req.URL.Host == h.host {
 		req = req.Clone(req.Context())
 		for k, v := range h.headers {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -85,5 +87,50 @@ func TestRun_SubagentsReachTheProvider(t *testing.T) {
 		}) {
 			t.Errorf("no line has both %q and %q:\n%s", name, description, delegate.Description)
 		}
+	}
+}
+
+// mani run needs nothing but the manifest: the agent it cites answers with its
+// own model and prompt, and the caller goes on with that answer.
+func TestRun_DelegatesToAnotherManifest(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // inherited by the binary
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "agents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"lead.yaml": "identity: { name: lead, provider: ollama, model: lead-model, prompt: coordinate }\n" +
+			"capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: agents/reviewer.yaml\n",
+		"agents/reviewer.yaml": "identity: { name: reviewer, description: Checks a diff, provider: ollama, model: reviewer-model, prompt: be strict }\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	llm := newFakeLLM(t)
+	llm.message = func(req fakeRequest) map[string]any {
+		first, last := req.Messages[0], req.Messages[len(req.Messages)-1]
+		msg := map[string]any{"role": "assistant"}
+		switch {
+		case req.Model == "reviewer-model":
+			msg["content"] = "reviewed " + last.Content + " with: " + first.Content
+		case last.Role == "tool":
+			msg["content"] = "lead says: " + last.Content
+		default:
+			msg["content"] = ""
+			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{
+				"name": "delegate", "arguments": map[string]any{"agent": "reviewer", "task": "the diff"},
+			}}}
+		}
+		return msg
+	}
+
+	res := runMani(t, cliHome(t, llm.srv.URL), "run", "--config", filepath.Join(dir, "lead.yaml"), "--task", "check it")
+	if res.code != 0 {
+		t.Fatalf("exit %d\n%s", res.code, res.stderr)
+	}
+	if want := "lead says: reviewed the diff with: be strict"; !strings.HasPrefix(res.stdout, want) {
+		t.Errorf("stdout = %q, want %q", res.stdout, want)
 	}
 }
