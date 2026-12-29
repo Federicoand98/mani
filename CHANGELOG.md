@@ -33,6 +33,18 @@ library.
   **Customize the assistant** writes `agents/assistant.yaml`, which answers instead of the included
   one. A model that cannot use tools says so, with a switch to Model only.
 - **`@name` calls an agent for one message.** It sees the conversation and has its own permissions.
+- **Create an agent by asking for it.** `agent-builder`, included in mani, answers to `@agent-builder` or
+  to a delegation of the assistant: it proposes a manifest, mani checks it and sends its problems back to
+  the model. The chat shows a draft with what the manifest really declares: tools, permissions and
+  schedule. Every tool with a risk level starts from `ask` or `deny`. Only **Save** writes the file, in
+  `agents/`, and it never replaces one; **Open in the workbench** edits the draft first. For library
+  users, a source given to `app.WithAgents` that is also an `app.HostSource` gives a called agent its
+  tools and model, and `app.DelegationID` tells a tool which delegation it runs in.
+- **`mani web` has a Home and changes folder.** Without `--dir` it opens `~/mani`, created with `agents/`
+  the first time. The button with the folder's name opens Home, a recent folder or another one. One
+  folder is active at a time: leaving it interrupts its runs in progress and stops its scheduled agents,
+  after a dialog that says so, and they start again when you come back. A folder that does not open
+  leaves the current one active, and a browser tab left on the previous folder can no longer save.
 - **Delegations are visible.** The chat shows a card for each one, live and in saved conversations:
   agent, task, status, tokens, tools used or denied, answer. Behind it are the `delegation` message
   of the WebSocket, for `mani serve` too, and `app.EventDelegation`; `core.ToolUseID` tells a hook or
@@ -71,7 +83,7 @@ library.
   doubling, capped) instead of every two seconds; Schedules keeps the error meanwhile.
 
 - **Double-click `mani.exe` on Windows.** Launched from Explorer, with no arguments, mani opens
-  `mani web` on the folder it sits in instead of the TUI; an error keeps the window open until
+  `mani web` on `~/mani` instead of the TUI; an error keeps the window open until
   Enter. From a terminal, `mani` is still the TUI.
 - **`run.approval_timeout`.** How long a triggered run waits for a decision on an `ask` before the
   call is denied as expired (default `1h`).
@@ -176,7 +188,7 @@ library.
   and no database: everything it shows lives in the files mani already uses.
 
   ```bash
-  mani web                 # the current folder, http://127.0.0.1:7878, opens the browser
+  mani web                 # ~/mani, http://127.0.0.1:7878, opens the browser
   mani web --dir ~/agents --no-open
   ```
 
@@ -276,6 +288,11 @@ library.
 
 ### Changed
 
+- **Breaking: `mani web` without `--dir` opens `~/mani`, not the current folder.** This concerns whoever
+  already used the console from a development build, a double-clicked `mani.exe` included. Write
+  `mani web --dir .` for the current folder. Nothing is moved: if the folder you start from has agents or
+  conversations, the console says so and offers to open it. New agents now go in `agents/`; those
+  elsewhere in the folder keep working.
 - **The built-in system prompt is short and in English.** The TUI and the agents without an
   `identity.prompt` got a fixed one in Italian. An agent with an `output.schema` and no prompt now
   gets it too, before the instruction about the schema.

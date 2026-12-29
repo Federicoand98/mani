@@ -185,6 +185,10 @@ Start a message with `@` to send only that one to an agent of the folder.
 
 ### Creating an agent
 
+In the chat, ask the assistant for an agent or write `@agent-builder` and what you need: you get a
+[draft to check and save](../../guides/delegation/#in-a-chat-every-agent-of-the-folder). To set it up by
+hand, use the workbench.
+
 Choose a template under **Agents - New agent**, or import an existing YAML file. The workbench
 keeps configuration beside a real trial chat; drag the divider, or focus it and use the arrow
 keys, to resize them. Small screens switch between Configure and Try agent.

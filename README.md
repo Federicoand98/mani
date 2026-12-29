@@ -53,7 +53,7 @@ mani init                             # scaffold a commented agent.yaml
 mani validate --config agent.yaml     # check it without running anything
 mani run --config agent.yaml --task "hello"
 mani                                  # or just start the interactive chat
-mani web                              # or the console in the browser (release builds)
+mani web                              # or the console in the browser, on ~/mani (release builds)
 ```
 
 Config lives in `~/.config/mani/config.json`; credentials never touch a manifest — they go in
@@ -63,9 +63,17 @@ with `/login` in the TUI.
 ## In the browser
 
 `mani web` opens a console on the agents of a folder, served by the binary itself on
-`127.0.0.1:7878`. It starts with providers and settings; chat, agents, runs and flows arrive one
-milestone at a time ([plan](web/DEVELOPMENT.md)). The console ships in release builds and with
-`make build`; a plain `go install` leaves it out and says so.
+`127.0.0.1:7878`. The folder is `~/mani` unless you pass `--dir`, and you can change it from the page.
+
+- **Chat** with the included assistant, which reads the folder on its own, asks before anything
+  riskier and delegates to your agents; or with one agent, or with a model alone.
+- **Create agents** by asking for one in the chat, or in a workbench that keeps the form, the YAML and
+  a real trial side by side.
+- **Operate them**: scheduled agents run while the console is open, an `ask` waits in Approvals, and
+  every run that kept a journal is on the Runs page.
+
+The console ships in release builds and with `make build`; a plain `go install` leaves it out and says
+so. Reference: [`mani web`](https://federicoand98.github.io/mani/docs/reference/cli/#mani-web).
 
 ## Inside your editor
 
@@ -162,7 +170,7 @@ Everything is on the site: [federicoand98.github.io/mani](https://federicoand98.
 | Area | State |
 |---|---|
 | Declarative manifest (8 blocks) + headless `run` | ✅ |
-| CLI: `init`, `validate`, `run`, `batch`, `runs`, `serve`, `mcp`, `tui`, `--version` | ✅ |
+| CLI: `init`, `validate`, `run`, `batch`, `runs`, `serve`, `mcp`, `web`, `tui`, `--version` | ✅ |
 | Providers: Ollama, OpenAI, Anthropic, GitHub Copilot, OpenRouter | ✅ |
 | Tools: `read` `write` `edit` `delete` `glob` `grep` `bash` `fetch` `planning` `delegate` | ✅ |
 | MCP client, subprocess tools in any language | ✅ |
@@ -173,11 +181,14 @@ Everything is on the site: [federicoand98.github.io/mani](https://federicoand98.
 | Run journal / audit trail (`mani runs`, `GET /runs`), JSONL or SQLite | ✅ |
 | Agent server (REST + WebSocket, bearer auth) | ✅ |
 | Sessions, planning, subagents, hooks, tracing, compaction, image input | ✅ |
+| Delegation: an agent calls another manifest, under the strictest permission of the chain | ✅ |
+| Browser console (`mani web`): assistant, workbench, runs, schedules, approvals | ✅ |
 | Flows: a pipeline of manifests, resumable, with a budget for the whole run | ✅ |
 | `mani batch`: one agent over a JSONL file, resumable, with `--jobs` | ✅ |
 | Provenance on results (`--provenance`) + the result in the journal | ✅ |
 | Vocabularies from a file (`enum: !include`) + deep schema validation | ✅ |
-| Asynchronous human approval · notification channels | 🚧 next |
+| Asynchronous human approval | ✅ in `mani web`, 🚧 elsewhere |
+| Notification channels | 🚧 next |
 | Python SDK · container images | 🗺️ roadmap |
 
 ## Architecture
@@ -221,12 +232,10 @@ go build ./... && go test ./...
 
 ## Roadmap
 
-1. **Asynchronous human approval** — an unattended agent pauses on a sensitive action and waits
-   for an ok, instead of having to choose `allow` or `deny` up front. The feature that makes
-   triggers usable for work that matters.
-2. **Manifest composition** — one agent as a tool of another, where the *model* decides. Flows
-   cover the case where the shape is known in advance; this covers the case where it is not.
-3. **Python SDK** — drive the runtime over the agent server.
+1. **Asynchronous human approval outside the console** — under `mani web`, an unattended agent
+   already pauses on a sensitive action and waits for an ok. `mani run` still has to choose `allow`
+   or `deny` up front, and nothing notifies you that an agent is waiting.
+2. **Python SDK** — drive the runtime over the agent server.
 
 Feature filter: does it deepen manifest expressiveness, safe autonomy, or operability as a
 service? If not, it's out of scope.

@@ -4,12 +4,20 @@ Notes for the people who use mani, newest first. The full list of changes is in 
 
 ## Unreleased
 
-- **A console in your browser.** Run `mani web` in your agents' folder and it opens in the
-  browser, with nothing to install: connect your model providers, chat, and manage your agents
-  from one place. On Windows, double-click `mani.exe` and the console opens on its folder.
-- **Chat with a model or with an agent.** Replies stream as they are written, images can be
-  pasted in, and an agent can join the conversation with its tools. When a tool needs your OK,
-  the request appears in the chat: allow it once, for the whole conversation, or deny it.
+- **A console in your browser.** Run `mani web`, or double-click `mani.exe` on Windows, and it
+  opens in the browser with nothing to install: connect your model providers, chat, and manage
+  your agents from one place.
+- **An assistant from the first message.** Write what you need: the assistant reads the files in
+  your folder, and asks before it changes a file, runs a command or goes online. Allow it once,
+  for the whole conversation, or say no. If you prefer to talk to a model alone, pick Model only.
+- **Your agents work together.** The assistant hands work to your agents when they fit it better,
+  and a card in the chat shows what each one did. Start a message with `@` and a name to ask an
+  agent yourself. Handing work over never gets around something you have denied.
+- **Create an agent by asking for it.** Say what it should do. You get a draft that shows its
+  tools, its permissions and its schedule, and nothing is saved until you press Save.
+- **A home for your agents.** They live in the `mani` folder of your home directory, wherever you
+  start mani from. To work on another folder, click the folder name at the top of the page. The
+  schedules of the folder you leave stop until you come back.
 - **Build agents without writing YAML.** New agent starts from a template and lets you try the
   agent in a real conversation before saving it. The editor keeps the form and the YAML side by
   side, and saving keeps your comments and formatting.
