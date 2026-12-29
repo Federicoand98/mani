@@ -4,8 +4,37 @@
 export const en = {
 	app: {
 		skip: 'Skip to content',
-		menu: 'Open the menu',
-		workspace: 'Working directory'
+		menu: 'Open the menu'
+	},
+	// The active folder and how to change it (M8.5-7, M8.5-17).
+	folders: {
+		home: 'Home',
+		active: (name: string) => `Active folder: ${name}`,
+		open: 'Open folder…',
+		openTitle: (name: string) => `Open ${name}?`,
+		askTitle: 'Open a folder',
+		folder: 'Folder',
+		schedules: (n: number) => (n === 1 ? '1 scheduled agent stops here.' : `${n} scheduled agents stop here.`),
+		schedulesHelp: 'Runs in progress are interrupted. The schedules start again when you come back to this folder.',
+		replying: 'A reply is being written.',
+		replyingHelp: 'It stops, and what is written so far is saved.',
+		checking: 'Checking what is running in this folder…',
+		unknownStops: 'mani did not say what is running in this folder. Whatever is running stops.',
+		nothingStops: 'No scheduled agent and no reply is running in this folder.',
+		cancel: 'Cancel',
+		confirm: 'Open',
+		opening: 'Opening…',
+		found: (agents: number, conversations: number) =>
+			'You started mani from a folder that already has ' +
+			[agents && `${agents} agent${agents === 1 ? '' : 's'}`, conversations && `${conversations} conversation${conversations === 1 ? '' : 's'}`]
+				.filter(Boolean)
+				.join(' and ') +
+			':',
+		foundOpen: 'Open that folder',
+		dismiss: 'Dismiss',
+		moved: 'mani moved to another folder.',
+		movedBody: 'This page still shows the previous one, and cannot save there. Reload it to continue.',
+		reload: 'Reload'
 	},
 	nav: {
 		home: 'Home',

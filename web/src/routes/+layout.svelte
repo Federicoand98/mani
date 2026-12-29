@@ -6,13 +6,17 @@
 
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { foldersApi } from '#lib/api/client.ts';
+	import FolderMenu from '#lib/components/FolderMenu.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import type { IconName } from '#lib/components/icons.ts';
+	import SwitchFolderDialog from '#lib/components/SwitchFolderDialog.svelte';
 	import Toasts from '#lib/components/Toasts.svelte';
 	import WhatsNewDialog from '#lib/components/WhatsNewDialog.svelte';
 	import { currentSection, getSeen, sectionsToShow, WHATSNEW, type Section } from '#lib/whatsnew/whatsnew.ts';
+	import { reloadConsole } from '#lib/folders.ts';
 	import { m } from '#lib/messages/en.ts';
-	import { app, checkHealth, loadApprovals, loadProviders } from '#lib/state.svelte.ts';
+	import { app, checkHealth, loadApprovals, loadFolders, loadProviders } from '#lib/state.svelte.ts';
 
 	let { children } = $props();
 	let menuOpen = $state(false);
@@ -52,6 +56,22 @@
 	$effect(() => {
 		if (app.connection === 'ok') loadApprovals();
 	});
+
+	$effect(() => {
+		if (app.connection === 'ok') loadFolders();
+	});
+
+	// Opening another folder (M8.5-7): every way in asks in the same dialog.
+	let switching = $state(false);
+	let target = $state('');
+	function openFolder(path: string) {
+		target = path;
+		switching = true;
+	}
+	async function dismissFound() {
+		await foldersApi.dismiss().catch(() => {});
+		loadFolders();
+	}
 
 	// Providers load once mani answers, and again when it comes back.
 	$effect(() => {
@@ -132,9 +152,7 @@
 		<div class="main">
 			<header class="top">
 				<button class="icon-btn menu-btn" aria-label={m.app.menu} onclick={() => (menuOpen = !menuOpen)}><Icon name="menu" /></button>
-				{#if app.health}
-					<span class="ws" title={m.app.workspace}><Icon name="folder" size={16} />{app.health.dir}</span>
-				{/if}
+				{#if app.folder}<FolderMenu onpick={openFolder} />{/if}
 			</header>
 			<main id="main" tabindex="-1" class="content" class:full={page.url.pathname.startsWith('/chat') || page.url.pathname.startsWith('/agents/')}>
 				{#if app.connection === 'offline'}
@@ -147,11 +165,27 @@
 						<button class="btn secondary small" onclick={checkHealth}>{m.offline.retry}</button>
 					</div>
 				{/if}
+				{#if app.moved}
+					<div class="banner error wrap" role="alert">
+						<Icon name="warn" />
+						<span class="grow"><b>{m.folders.moved}</b> {m.folders.movedBody}</span>
+						<button class="btn secondary small" onclick={reloadConsole}>{m.folders.reload}</button>
+					</div>
+				{:else if app.folders?.found}
+					{@const found = app.folders.found}
+					<div class="banner info wrap" role="status">
+						<Icon name="folder" />
+						<span class="grow">{m.folders.found(found.agents, found.conversations)} <code>{found.path}</code></span>
+						<button class="btn secondary small" onclick={() => openFolder(found.path)}>{m.folders.foundOpen}</button>
+						<button class="btn ghost small" onclick={dismissFound}>{m.folders.dismiss}</button>
+					</div>
+				{/if}
 				{@render children()}
 			</main>
 		</div>
 	</div>
 	<Toasts />
+	<SwitchFolderDialog bind:open={switching} path={target} />
 	{#if app.health}<WhatsNewDialog bind:open={newsOpen} sections={news} version={app.health.version} />{/if}
 {/if}
 
@@ -297,17 +331,13 @@
 		background: var(--bg);
 		border-bottom: 1px solid var(--bd);
 	}
-	.ws {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-family: var(--f-mono);
-		font-size: 13px;
-		color: var(--mu);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	.wrap {
+		flex-wrap: wrap;
+	}
+	.grow {
+		flex: 1 1 220px;
 		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.icon-btn {
 		width: 36px;
@@ -339,7 +369,15 @@
 		max-width: none;
 		gap: 0;
 	}
+	/* A banner takes its room from the page, so the message box stays on screen. */
+	.content.full {
+		height: calc(100dvh - 64px);
+	}
+	.content.full > :global(*) {
+		min-height: 0;
+	}
 	.content.full > :global(.banner) {
+		flex: none;
 		margin: 16px;
 	}
 	.gate {

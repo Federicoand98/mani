@@ -3,8 +3,8 @@
 	import { agentsApi } from '../api/client.ts';
 	import Icon from './Icon.svelte';
 
-	let { id, value, onchange, label = 'Workspace folder' }: {
-		id: string; value: string; onchange: (value: string) => void; label?: string;
+	let { id, value, onchange, label = 'Workspace folder', placeholder = '.' }: {
+		id: string; value: string; onchange: (value: string) => void; label?: string; placeholder?: string;
 	} = $props();
 	let picking = $state(false);
 	let error = $state('');
@@ -34,7 +34,7 @@
 <div class="field">
 	<label for={id}>{label}</label>
 	<div class="folder-input">
-		<input {id} class="input mono" data-path="capabilities.workspace" {value} placeholder="." aria-describedby={error ? `${id}-error` : undefined} oninput={(e) => { error = ''; onchange(e.currentTarget.value); }} />
+		<input {id} class="input mono" data-path="capabilities.workspace" {value} {placeholder} aria-describedby={error ? `${id}-error` : undefined} oninput={(e) => { error = ''; onchange(e.currentTarget.value); }} />
 		<button type="button" class="btn secondary" onclick={browse} disabled={picking} aria-haspopup="dialog"><Icon name="folder" size={16} />{picking ? 'Choosing…' : 'Browse'}</button>
 	</div>
 	{#if error}<p id="{id}-error" class="help error" role="alert">{error} Enter a path manually instead.</p>{/if}

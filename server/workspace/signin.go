@@ -171,7 +171,7 @@ func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("[mcp] signed in", "url", si.url)
-	s.agents.invalidate() // agents and daemons start again with the token
+	s.active.Load().agents.invalidate() // agents and daemons start again with the token
 	callbackPage(w, http.StatusOK, "Signed in to "+host, "You can close this tab and go back to mani.")
 }
 

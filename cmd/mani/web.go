@@ -20,7 +20,7 @@ import (
 
 func runWeb(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("web", flag.ExitOnError)
-	dir := fs.String("dir", ".", "the working directory the console manages")
+	dir := fs.String("dir", "", "the folder the console manages (default ~/mani, created when missing)")
 	addr := fs.String("addr", "127.0.0.1:7878", "listen address, loopback only")
 	noOpen := fs.Bool("no-open", false, "print the link without opening the browser")
 	_ = fs.Bool("verbose", false, "logs to stderr")
@@ -33,12 +33,9 @@ func runWeb(ctx context.Context, args []string) error {
 	if !workspace.IsLoopbackHost(*addr) {
 		return usagef("--addr %s: mani web listens only on this machine (127.0.0.1, localhost or ::1)", *addr)
 	}
-	abs, err := filepath.Abs(*dir)
+	folder, home, startedIn, err := webFolder(*dir)
 	if err != nil {
-		return usagef("--dir %s: %v", *dir, err)
-	}
-	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-		return usagef("--dir %s: not a directory", *dir)
+		return err
 	}
 
 	ln, err := net.Listen("tcp", *addr)
@@ -49,18 +46,20 @@ func runWeb(ctx context.Context, args []string) error {
 	link := func(token string) string { return base + "/?t=" + token }
 
 	token := workspace.RandomToken()
-	srv := workspace.New(workspace.Options{
-		Dir:     abs,
-		Version: webVersion(),
-		Assets:  web.Assets(),
-		Token:   token,
+	srv := workspace.NewConsole(workspace.Options{
+		Dir:       folder,
+		Home:      home,
+		StartedIn: startedIn,
+		Version:   webVersion(),
+		Assets:    web.Assets(),
+		Token:     token,
 		OnLogin: func(next string) {
 			fmt.Fprintf(os.Stderr, "mani web: browser signed in. Link for another browser:\n  %s\n", link(next))
 		},
 	})
 
 	srv.StartDaemons()
-	fmt.Fprintf(os.Stderr, "mani web: %s\n  %s\n", abs, link(token))
+	fmt.Fprintf(os.Stderr, "mani web: %s\n  %s\n", folder, link(token))
 	if !*noOpen {
 		if err := openBrowser(link(token)); err != nil {
 			fmt.Fprintf(os.Stderr, "mani web: could not open a browser (%v); open the link above\n", err)
@@ -80,6 +79,33 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// webFolder is the folder the console starts on: the one of --dir, else Home,
+// created when missing (M8.5-5). startedIn is the current folder, only without --dir.
+func webFolder(dir string) (folder, home, startedIn string, err error) {
+	user, homeErr := os.UserHomeDir()
+	if homeErr == nil {
+		home = filepath.Join(user, "mani")
+	}
+	if dir != "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return "", "", "", usagef("--dir %s: %v", dir, err)
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
+			return "", "", "", usagef("--dir %s: not a directory", dir)
+		}
+		return abs, home, "", nil
+	}
+	if homeErr != nil {
+		return "", "", "", fmt.Errorf("cannot find your home directory: %w; use --dir PATH to pick the folder", homeErr)
+	}
+	if err := workspace.EnsureHome(home); err != nil {
+		return "", "", "", fmt.Errorf("%w; use --dir PATH to open another folder", err)
+	}
+	startedIn, _ = os.Getwd() // only for a notice
+	return home, home, startedIn, nil
 }
 
 // webVersion is the bare version, without the platform suffix of --version.

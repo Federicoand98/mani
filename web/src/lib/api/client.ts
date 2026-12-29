@@ -1,4 +1,5 @@
 import type {
+	ActiveFolder,
 	AgentFile,
 	ApprovalDecision,
 	ApprovalList,
@@ -17,6 +18,7 @@ import type {
 	TemplateList,
 	FolderList,
 	NativeFolderResult,
+	OpenFolder,
 	Conversation,
 	ConversationInput,
 	ConversationList,
@@ -46,6 +48,20 @@ export class ApiError extends Error {
 	}
 }
 
+// The folder this page was loaded for: mani refuses the request (412) once
+// another one is active, so a tab left behind cannot change the wrong files.
+let pageFolder = '';
+export const setPageFolder = (dir: string) => (pageFolder = dir);
+/** The same for a WebSocket, which cannot send headers. */
+export const folderQuery = () => (pageFolder ? '?folder=' + encodeURIComponent(pageFolder) : '');
+
+function headers(body: unknown): Record<string, string> {
+	const h: Record<string, string> = {};
+	if (body !== undefined) h['Content-Type'] = 'application/json';
+	if (pageFolder) h['X-Mani-Folder'] = encodeURIComponent(pageFolder);
+	return h;
+}
+
 export async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
 	let res: Response;
 	try {
@@ -53,7 +69,7 @@ export async function call<T>(method: string, path: string, body?: unknown, sign
 			method,
 			signal,
 			credentials: 'same-origin',
-			headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+			headers: headers(body),
 			body: body === undefined ? undefined : JSON.stringify(body)
 		});
 	} catch (e) {
@@ -113,6 +129,14 @@ export const agentsApi = {
 	templates: () => call<TemplateList>('GET', '/templates'),
 	draft: (text: string, folder: string, path = '') => call<Draft>('POST', '/drafts', { text, folder, path }),
 	endDraft: (id: string) => call<null>('DELETE', '/drafts/' + encodeURIComponent(id))
+};
+
+export const foldersApi = {
+	active: () => call<ActiveFolder>('GET', '/folders/active'),
+	/** Whether the folder would open, without opening it. */
+	check: (path: string) => call<ActiveFolder>('POST', '/folders/open', { path, check: true } satisfies OpenFolder),
+	open: (path: string) => call<ActiveFolder>('POST', '/folders/open', { path } satisfies OpenFolder),
+	dismiss: () => call<null>('POST', '/folders/dismiss')
 };
 
 const c = (id: string) => '/conversations/' + encodeURIComponent(id);

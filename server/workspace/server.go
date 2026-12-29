@@ -10,39 +10,59 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Federicoand98/mani/app"
 )
 
 type Options struct {
-	Dir     string // the working directory, absolute
-	Version string
-	Assets  fs.FS // the built console; without index.html a placeholder page is served
-	Token   string
+	Dir string // the working directory, absolute
+	// Home is ~/mani, which the folder menu always offers; "" without one. This
+	// package never looks for it by itself, so a test cannot touch the real one.
+	Home string
+	// StartedIn is where mani web was started without --dir: agents left there
+	// are worth a notice (M8.5-17).
+	StartedIn string
+	Version   string
+	Assets    fs.FS // the built console; without index.html a placeholder page is served
+	Token     string
 	// OnLogin is called when the token is spent, with the one that replaces it,
 	// so the command can print a link for another browser.
 	OnLogin func(next string)
 }
 
+// Server is mani web on one folder; Console changes which one is active.
 type Server struct {
-	opt   Options
-	built bool
-	auth  *sessions
-
-	mu      sync.Mutex // serialises writes to config.json and auth.json
-	device  deviceFlow
+	*shared
+	opt     Options
+	built   bool
 	chats   *chats
 	agents  agentRuntimes
 	daemons *daemonHost
+}
+
+// shared is what does not depend on the folder, and outlives a change of it.
+type shared struct {
+	auth    *sessions
+	mu      sync.Mutex // serialises writes to config.json, auth.json and the manifests
+	device  deviceFlow
 	signIns signIns
+
+	active atomic.Pointer[Server] // the last one made: a sign-in may end after a change of folder
 
 	folderMu   sync.Mutex
 	pickFolder func(context.Context, string) (string, bool, error)
 }
 
-func New(opt Options) *Server {
-	s := &Server{opt: opt, auth: newSessions(opt.Token, opt.OnLogin), chats: newChats(opt.Dir)}
-	s.pickFolder = desktopFolderPicker().pick
+func newShared(opt Options) *shared {
+	return &shared{auth: newSessions(opt.Token, opt.OnLogin), pickFolder: desktopFolderPicker().pick}
+}
+
+func New(opt Options) *Server { return newServer(opt, newShared(opt)) }
+
+func newServer(opt Options, sh *shared) *Server {
+	s := &Server{shared: sh, opt: opt, chats: newChats(opt.Dir)}
+	sh.active.Store(s)
 	s.chats.agent = func(ctx context.Context, rel string) (*app.Runtime, func(), error) {
 		return s.acquireChatAgent(ctx, rel, "", "")
 	}
@@ -119,8 +139,12 @@ func (s *Server) Handler() http.Handler {
 // StartDaemons runs the trigger daemons of the folder's agents until Close.
 func (s *Server) StartDaemons() { go s.daemons.run() }
 
-// Close stops the replies being written; each saves what it has.
+// Close stops the daemons and the replies being written; each reply saves what
+// it has. Nothing starts afterwards, even from a request already in progress.
 func (s *Server) Close() {
+	// First: a chat waiting for an MCP server holds the lock a daemon may need to
+	// finish starting, and only its context ends that wait.
+	s.chats.stop()
 	s.daemons.stop()
 	s.chats.close()
 	s.agents.close()

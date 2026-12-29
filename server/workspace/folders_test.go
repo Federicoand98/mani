@@ -189,8 +189,8 @@ func TestNativeFolderCommand_PlatformArguments(t *testing.T) {
 		os, tool string
 		args     []string
 	}{
-		{"linux", "zenity", []string{"--file-selection", "--directory", "--title=Choose agent workspace", "--filename=" + start + string(os.PathSeparator)}},
-		{"linux", "kdialog", []string{"--getexistingdirectory", start, "--title", "Choose agent workspace"}},
+		{"linux", "zenity", []string{"--file-selection", "--directory", "--title=Choose a folder", "--filename=" + start + string(os.PathSeparator)}},
+		{"linux", "kdialog", []string{"--getexistingdirectory", start, "--title", "Choose a folder"}},
 		{"darwin", "osascript", []string{"-e", nativeFolderAppleScript, "--", start}},
 		{"windows", "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-STA", "-Command", nativeFolderPowerShell}},
 	} {

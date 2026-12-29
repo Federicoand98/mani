@@ -241,6 +241,32 @@ type FolderList struct {
 	Folders []string `json:"folders"`
 }
 
+// ActiveFolder is the folder the console works on and what its menu offers
+// (M8.5-7). Schedules and Replying say what stops when the folder changes.
+type ActiveFolder struct {
+	Path      string       `json:"path"`
+	Home      string       `json:"home"`      // ~/mani, "" when this machine has no home directory
+	Recent    []string     `json:"recent"`    // newest first, without Path and Home
+	Schedules int          `json:"schedules"` // agents whose triggers are running
+	Replying  int          `json:"replying"`  // replies being written
+	Found     *FoundFolder `json:"found,omitempty"`
+}
+
+// FoundFolder is the folder mani was started from, when it already holds agents
+// or conversations and is not the active one (M8.5-17).
+type FoundFolder struct {
+	Path          string `json:"path"`
+	Agents        int    `json:"agents"`
+	Conversations int    `json:"conversations"`
+}
+
+// OpenFolder changes the active folder; Path is absolute. With Check mani only
+// says whether it would open, before the page gives up unsaved changes.
+type OpenFolder struct {
+	Path  string `json:"path"`
+	Check bool   `json:"check,omitempty"`
+}
+
 // NativeFolderRequest optionally starts the OS dialog at a directory on this machine.
 type NativeFolderRequest struct {
 	Path string `json:"path,omitempty"`

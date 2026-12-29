@@ -10,7 +10,7 @@ mani run --config         one task, the trigger daemon, or a flow
 mani batch --config       one agent over a JSONL file of tasks
 mani serve --config       expose the agent over HTTP and WebSocket
 mani mcp --config         expose the agent to MCP clients over stdio
-mani web                  open the browser console on a folder
+mani web                  open the browser console on ~/mani, or on a folder
 mani init                 scaffold a commented agent.yaml
 mani validate --config    check a manifest or a flow without running it
 mani runs --config        list past runs, or replay one as a timeline
@@ -134,15 +134,26 @@ Opens the console in the browser for the agents of a folder.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--dir PATH` | `.` | the folder the console manages |
+| `--dir PATH` | `~/mani` | the folder the console manages |
 | `--addr HOST:PORT` | `127.0.0.1:7878` | listen address; loopback only |
 | `--no-open` | `false` | print the link without opening a browser |
 | `--verbose` | `false` | logs to stderr |
 
 ```bash
-mani web
+mani web                  # Home: ~/mani, from wherever you start it
+mani web --dir .          # the current folder
 mani web --dir ~/agents --addr 127.0.0.1:8080 --no-open
 ```
+
+Without `--dir` the console opens **Home**, `~/mani`, and creates it with `agents/` the first time. New
+agents go in `agents/` of the active folder; the ones in other subfolders keep working. If the folder
+you start from already has agents or conversations, the console says so and offers to open it, until
+you dismiss the notice. Nothing is moved.
+
+The button with the folder's name, at the top of the page, changes the active folder: Home, a recent
+one, or **Open folder**. One folder is active at a time. Leaving it stops its scheduled agents and the
+reply being written, after a dialog that says how many; the schedules start again when you come back.
+The recent folders are kept in `~/mani/.mani/folders.json`, and the next `mani web` opens Home again.
 
 Any address that is not this machine (`127.0.0.1`, `localhost`, `::1`) is a usage error: the
 console drives agents that can run commands, and it is not meant to be reachable from the

@@ -1,3 +1,4 @@
+import { folderQuery } from '../api/client.ts';
 import type { ClientMsg, ServerMsg } from '../api/wire.ts';
 
 // One WebSocket per open conversation. The reply does not depend on it (M2-4):
@@ -22,7 +23,7 @@ export class ChatSocket {
 	}
 
 	private connect() {
-		const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${this.path}`;
+		const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${this.path}${folderQuery()}`;
 		const ws = new WebSocket(url);
 		this.ws = ws;
 		this.onState('connecting');

@@ -1,12 +1,12 @@
 import { test as base } from '@playwright/test';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
-const BIN = process.env.MANI_BIN ?? resolve(import.meta.dirname, '../../build/mani');
+const BIN = resolve(process.env.MANI_BIN ?? join(import.meta.dirname, '../../build/mani'));
 
 export type Mani = {
 	url: string; // base URL, without the token
@@ -14,7 +14,7 @@ export type Mani = {
 	ollama: string; // a fake Ollama with two models
 	mcp: string; // a fake remote MCP server (Streamable HTTP) at /mcp
 	oauth: string; // a fake remote MCP server that wants OAuth, at /mcp
-	home: string; // where config.json and auth.json live for this test
+	home: string; // the user's home for this test: config.json, auth.json and, without --dir, mani/
 };
 
 // A fake Ollama: two models, and /api/chat streaming one word per chunk. A
@@ -284,19 +284,34 @@ function fakeOAuthMCP(): Promise<Server> {
 	return new Promise((ok) => s.listen(0, '127.0.0.1', () => ok(s)));
 }
 
-export const test = base.extend<{ mani: Mani }>({
-	mani: async ({}, use) => {
+export type Start = {
+	startedIn: string | undefined; // the folder mani starts from, inside mani.home, without --dir; undefined: --dir mani.home
+	files: Record<string, string>; // files that exist before mani starts, by path inside mani.home
+};
+
+export const test = base.extend<{ mani: Mani } & Start>({
+	startedIn: [undefined, { option: true }],
+	files: [{}, { option: true }],
+	mani: async ({ startedIn, files }, use) => {
 		const root = resolve(import.meta.dirname, '../test-results/runtime');
 		mkdirSync(root, { recursive: true });
 		const home = mkdtempSync(join(root, 'mani-e2e-'));
+		const cwd = startedIn === undefined ? undefined : join(home, startedIn);
+		if (cwd) mkdirSync(cwd, { recursive: true });
+		for (const [path, text] of Object.entries(files)) {
+			mkdirSync(dirname(join(home, path)), { recursive: true });
+			writeFileSync(join(home, path), text);
+		}
 		const ollama = await fakeOllama();
 		const mcp = await fakeMCP();
 		const oauth = await fakeOAuthMCP();
 		// Port 0: the kernel picks a free port, so parallel workers never collide;
 		// mani prints the address it got, and the link below carries it.
-		const proc = spawn(BIN, ['web', '--no-open', '--addr', '127.0.0.1:0', '--dir', home], {
+		const proc = spawn(BIN, ['web', '--no-open', '--addr', '127.0.0.1:0', ...(cwd ? [] : ['--dir', home])], {
+			cwd,
 			// DOCS_TOKEN out: the environment wins over Secrets, and the MCP tests set it as a Secret.
-			env: { ...process.env, DOCS_TOKEN: undefined, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+			// USERPROFILE is HOME on Windows: the real home is never touched.
+			env: { ...process.env, DOCS_TOKEN: undefined, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
 		});
 		const exited = new Promise((ok) => proc.once('exit', ok));
 		const link = await new Promise<string>((ok, fail) => {

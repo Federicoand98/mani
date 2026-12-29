@@ -30,6 +30,8 @@ var buildAgent = app.Build
 type agentRuntimes struct {
 	mu sync.Mutex
 	m  map[string]*agentRT // by manifest path, plus inChat for the second one
+	// closed: the folder is not active any more, and nobody would close a new Runtime.
+	closed bool
 	// failed keeps the last build error of each manifest, by file version:
 	// the Agents list shows it until that file changes or builds. Its own
 	// lock: mu is held during a build, which can hang on an MCP server.
@@ -124,6 +126,9 @@ func (s *Server) acquireRuntime(ctx context.Context, rel, provider, model string
 	a := &s.agents
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.closed {
+		return nil, nil, errFolderClosed
+	}
 	if a.m == nil {
 		a.m = map[string]*agentRT{}
 	}
@@ -220,6 +225,7 @@ func (a *agentRuntimes) invalidate() {
 func (a *agentRuntimes) close() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.closed = true
 	for k, e := range a.m {
 		e.rt.Close()
 		delete(a.m, k)

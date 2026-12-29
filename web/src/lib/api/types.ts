@@ -258,6 +258,35 @@ export interface FolderList {
   folders: string[];
 }
 /**
+ * ActiveFolder is the folder the console works on and what its menu offers
+ * (M8.5-7). Schedules and Replying say what stops when the folder changes.
+ */
+export interface ActiveFolder {
+  path: string;
+  home: string; // ~/mani, "" when this machine has no home directory
+  recent: string[]; // newest first, without Path and Home
+  schedules: number /* int */; // agents whose triggers are running
+  replying: number /* int */; // replies being written
+  found?: FoundFolder;
+}
+/**
+ * FoundFolder is the folder mani was started from, when it already holds agents
+ * or conversations and is not the active one (M8.5-17).
+ */
+export interface FoundFolder {
+  path: string;
+  agents: number /* int */;
+  conversations: number /* int */;
+}
+/**
+ * OpenFolder changes the active folder; Path is absolute. With Check mani only
+ * says whether it would open, before the page gives up unsaved changes.
+ */
+export interface OpenFolder {
+  path: string;
+  check?: boolean;
+}
+/**
  * NativeFolderRequest optionally starts the OS dialog at a directory on this machine.
  */
 export interface NativeFolderRequest {

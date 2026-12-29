@@ -77,8 +77,16 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 
 	c := s.chats
 	c.mu.Lock()
-	c.drafts[sess.ID] = &draft{rt: rt, store: store}
+	closed := c.ctx.Err() != nil
+	if !closed {
+		c.drafts[sess.ID] = &draft{rt: rt, store: store}
+	}
 	c.mu.Unlock()
+	if closed {
+		rt.Close()
+		writeError(w, http.StatusConflict, errFolderClosed.Error())
+		return
+	}
 	writeJSON(w, http.StatusCreated, Draft{ID: sess.ID})
 }
 

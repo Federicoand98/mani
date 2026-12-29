@@ -162,10 +162,10 @@ func (p nativeFolderPicker) command(ctx context.Context, start string) (*exec.Cm
 			return nil, fmt.Errorf("%w: no desktop display (DISPLAY or WAYLAND_DISPLAY)", errFolderUnavailable)
 		}
 		if _, err := p.lookPath("zenity"); err == nil {
-			return makeCmd("zenity", "--file-selection", "--directory", "--title=Choose agent workspace", "--filename="+start+string(os.PathSeparator))
+			return makeCmd("zenity", "--file-selection", "--directory", "--title=Choose a folder", "--filename="+start+string(os.PathSeparator))
 		}
 		if _, err := p.lookPath("kdialog"); err == nil {
-			return makeCmd("kdialog", "--getexistingdirectory", start, "--title", "Choose agent workspace")
+			return makeCmd("kdialog", "--getexistingdirectory", start, "--title", "Choose a folder")
 		}
 		return nil, fmt.Errorf("%w: install zenity or kdialog on the desktop running mani", errFolderUnavailable)
 	case "darwin":
@@ -183,7 +183,7 @@ func (p nativeFolderPicker) command(ctx context.Context, start string) (*exec.Cm
 
 const nativeFolderAppleScript = `on run argv
 	try
-		set selectedFolder to choose folder with prompt "Choose agent workspace" default location (POSIX file (item 1 of argv))
+		set selectedFolder to choose folder with prompt "Choose a folder" default location (POSIX file (item 1 of argv))
 		return POSIX path of selectedFolder
 	on error messageText number errorNumber
 		if errorNumber is -128 then return ""
@@ -201,7 +201,7 @@ try {
 	$owner = New-Object System.Windows.Forms.Form
 	$owner.TopMost = $true
 	try {
-		$dialog.Description = 'Choose agent workspace'
+		$dialog.Description = 'Choose a folder'
 		$dialog.SelectedPath = $env:MANI_FOLDER_START
 		$dialog.ShowNewFolderButton = $false
 		$result = $dialog.ShowDialog($owner)

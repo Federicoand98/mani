@@ -111,7 +111,7 @@ test('isolated context events show compaction once and restore context without r
 		const res = await route.fetch();
 		await route.fulfill({ response: res, json: { ...await res.json(), ...(saved ? { context } : {}) } });
 	});
-	await page.routeWebSocket(/\/api\/conversations\/[^/]+\/ws$/, (ws) => {
+	await page.routeWebSocket(/\/api\/conversations\/[^/]+\/ws(\?|$)/, (ws) => {
 		ws.onMessage((data) => {
 			if (JSON.parse(String(data)).type !== 'input') return;
 			ws.send(JSON.stringify({ type: 'context', payload: { ...context, state: 'compacting', compacted: false } }));

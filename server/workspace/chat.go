@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -48,8 +49,9 @@ type chats struct {
 
 	mu    sync.Mutex
 	turns map[string]*turn
+	live  atomic.Int32 // turns, and messages whose agent is still starting: read without mu, held meanwhile
 
-	ctx  context.Context // cancelled when mani web stops
+	ctx  context.Context // cancelled when mani web stops or changes folder
 	stop context.CancelFunc
 	wg   sync.WaitGroup
 
@@ -143,6 +145,11 @@ func (c *chats) sessions() (session.Store, error) {
 	return c.store, c.storeErr
 }
 
+// replying is how many replies are being written.
+func (c *chats) replying() int { return int(c.live.Load()) }
+
+var errFolderClosed = errors.New("mani moved to another folder, or is stopping: reload the page")
+
 func (c *chats) running(id string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -152,6 +159,8 @@ func (c *chats) running(id string) bool {
 // close stops the replies in progress; each one saves what it has.
 func (c *chats) close() {
 	c.stop()
+	c.mu.Lock() // a reply being started either counts in wg by now, or is refused
+	c.mu.Unlock()
 	c.wg.Wait()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -402,6 +411,8 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request, sess *sessi
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// A closed folder drops its pages; it must not wait for one that stopped reading.
+	defer context.AfterFunc(s.chats.ctx, cancel)()
 	sub := &subscriber{ctx: ctx, ch: make(chan wire.ServerMsg, 64)}
 
 	go func() { // the only writer on this connection
@@ -516,10 +527,18 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		c.mu.Unlock()
 		return errors.New("no such conversation")
 	}
+	c.live.Add(1)
 	rt, release, answeredBy, err := c.runtimeFor(sess, st, keep, msg.Agent)
 	if err != nil {
+		c.live.Add(-1)
 		c.mu.Unlock()
 		return err
+	}
+	if c.ctx.Err() != nil {
+		c.live.Add(-1)
+		c.mu.Unlock()
+		release()
+		return errFolderClosed
 	}
 
 	ctx, cancel := context.WithCancel(app.WithSource(c.ctx, "web"))
@@ -584,6 +603,7 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		}
 		c.mu.Lock()
 		delete(c.turns, id)
+		c.live.Add(-1)
 		c.mu.Unlock()
 		t.broadcast(last)
 	}()

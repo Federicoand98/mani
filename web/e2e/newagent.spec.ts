@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'yaml';
@@ -24,7 +24,7 @@ test('from a template to a working, saved agent, with a trial on the way', async
 
 	await expect(page.getByRole('heading', { name: 'Your agent works' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Start over' })).toBeEnabled();
-	const file = readFileSync(join(mani.home, 'handbook.yaml'), 'utf8');
+	const file = readFileSync(join(mani.home, 'agents/handbook.yaml'), 'utf8');
 	expect(file).toContain('identity:                    # who thinks?');
 	expect(file).toContain('  name: handbook');
 	expect(parse(file).identity.model).toBe('llama3.2:3b');
@@ -55,11 +55,12 @@ test('the draft waits for you after a reload, until Start over', async ({ page, 
 });
 
 test('a name already taken is refused before going on', async ({ page, mani }) => {
-	writeFileSync(join(mani.home, 'docs-assistant.yaml'), 'identity:\n  name: docs-assistant\n');
+	mkdirSync(join(mani.home, 'agents'));
+	writeFileSync(join(mani.home, 'agents/docs-assistant.yaml'), 'identity:\n  name: docs-assistant\n');
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/agents/new');
 	await page.getByRole('button', { name: /Documents assistant/ }).click();
-	await expect(page.getByText('docs-assistant.yaml already exists: pick another name.')).toBeVisible();
+	await expect(page.getByText('agents/docs-assistant.yaml already exists: pick another name.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Create agent' })).toBeDisabled();
 	await page.locator('#f-name').fill('docs-two');
 	await expect(page.getByRole('button', { name: 'Create agent' })).toBeEnabled();
@@ -115,7 +116,7 @@ test('workbench uses Markdown, native Browse, segmented policy and hidden advanc
 		await expect(page.locator('#f-prompt')).toHaveValue(prompt);
 		await page.getByRole('button', { name: 'Create agent' }).click();
 		await expect(page.getByRole('heading', { name: 'Your agent is saved' })).toBeVisible();
-		const text = readFileSync(join(mani.home, 'workbench.yaml'), 'utf8');
+		const text = readFileSync(join(mani.home, 'agents/workbench.yaml'), 'utf8');
 		const spec = parse(text);
 		expect(spec.identity.prompt).toBe(prompt);
 		expect(spec.capabilities.workspace).toBe(outside);
@@ -184,7 +185,7 @@ test('trial tools preserve inline approvals with the segmented policy', async ({
 	await page.getByRole('button', { name: 'Allow once', exact: true }).click();
 	await expect(page.getByText('The tool said: hello-from-bash')).toBeVisible();
 	await expect(page.getByText('Your agent works.', { exact: true })).toBeVisible();
-	expect(existsSync(join(mani.home, 'docs-assistant.yaml'))).toBe(false);
+	expect(existsSync(join(mani.home, 'agents/docs-assistant.yaml'))).toBe(false);
 	expect(existsSync(join(mani.home, 'runs'))).toBe(false);
 });
 
@@ -197,9 +198,9 @@ test('import a YAML: saved as it is and opened in the editor', async ({ page, ma
 	await page.getByLabel('Or paste it').blur();
 	await expect(page.getByText('The manifest is valid.')).toBeVisible();
 	await page.getByRole('button', { name: 'Save and open' }).click();
-	await expect(page).toHaveURL(mani.url + '/agents/imported.yaml');
+	await expect(page).toHaveURL(mani.url + '/agents/agents/imported.yaml');
 	await expect(page.getByRole('heading', { name: 'imported', level: 1 })).toBeVisible();
-	expect(readFileSync(join(mani.home, 'imported.yaml'), 'utf8')).toBe(yaml);
+	expect(readFileSync(join(mani.home, 'agents/imported.yaml'), 'utf8')).toBe(yaml);
 });
 
 test('the YAML tab edits the manifest and a broken YAML puts the fields on hold', async ({ page, mani }) => {

@@ -14,10 +14,10 @@
 
 	let templates = $state<Template[]>([]);
 	let existing = $state<string[]>([]);
-	let defaultFolder = '.';
+	const defaultFolder = 'agents'; // created with the first agent (M8.5-15)
 	let template = $state('');
 	let section = $state<SetupSection>('agent');
-	let folder = $state('.');
+	let folder = $state(defaultFolder);
 	let filename = $state<string | undefined>();
 	let restored = $state(false);
 	let loaded = $state(false);
@@ -43,11 +43,9 @@
 	async function load() {
 		loadError = '';
 		try {
-			const [t, a, f] = await Promise.all([agentsApi.templates(), agentsApi.list(), agentsApi.folders('.')]);
+			const [t, a] = await Promise.all([agentsApi.templates(), agentsApi.list()]);
 			templates = t.templates;
 			existing = a.agents.map((x) => x.path);
-			defaultFolder = f.folders.includes('agents') ? 'agents' : '.';
-			if (!template) folder = defaultFolder;
 		} catch (e) {
 			loadError = (e as Error).message;
 		}

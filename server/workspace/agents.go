@@ -129,29 +129,30 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 // eachManifest calls fn for every agent manifest under the working directory,
 // with its path relative to it (forward slashes) and its absolute one.
 func (s *Server) eachManifest(fn func(rel, abs string, data []byte, mod time.Time)) error {
-	return filepath.WalkDir(s.opt.Dir, func(p string, d fs.DirEntry, err error) error {
+	// Through DirFS the walk enters a working directory that is itself a link.
+	return fs.WalkDir(os.DirFS(s.opt.Dir), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // an unreadable folder is skipped, not fatal
 		}
 		if d.IsDir() {
-			if p != s.opt.Dir && skipDirs[d.Name()] {
-				return filepath.SkipDir
+			if rel != "." && skipDirs[d.Name()] {
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if ext := filepath.Ext(p); ext != ".yaml" && ext != ".yml" {
+		if ext := path.Ext(rel); ext != ".yaml" && ext != ".yml" {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil || info.Size() > maxManifestBytes {
 			return nil
 		}
+		p := filepath.Join(s.opt.Dir, filepath.FromSlash(rel))
 		data, err := os.ReadFile(p)
 		if err != nil || !isAgent(data) {
 			return nil
 		}
-		rel, _ := filepath.Rel(s.opt.Dir, p)
-		fn(filepath.ToSlash(rel), p, data, info.ModTime())
+		fn(rel, p, data, info.ModTime())
 		return nil
 	})
 }

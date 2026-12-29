@@ -1,15 +1,18 @@
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
-import { app, loadApprovals } from '#lib/state.svelte.ts';
+import { foldersApi } from '#lib/api/client.ts';
+import { app, loadApprovals, loadFolders } from '#lib/state.svelte.ts';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://127.0.0.1/') } }));
 vi.mock('#lib/state.svelte.ts', async (orig) => ({
 	...(await orig<typeof import('#lib/state.svelte.ts')>()),
 	checkHealth: vi.fn(),
 	loadProviders: vi.fn(),
-	loadApprovals: vi.fn()
+	loadApprovals: vi.fn(),
+	loadFolders: vi.fn()
 }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 // The first import compiles the page and its components: on a busy machine that
 // alone can outlast a test's 5 s, so it has its own, longer timeout.
@@ -27,6 +30,7 @@ beforeEach(() => {
 	app.connection = 'ok';
 	app.approvals = 0;
 	app.health = null;
+	Object.assign(app, { folder: '', moved: false, folders: null });
 	localStorage.clear();
 });
 afterEach(() => {
@@ -95,4 +99,30 @@ it('the version in the footer reopens What\'s new on the section in use (M8-20)'
 	flushSync();
 	const dialog = document.querySelector('[role="dialog"]');
 	expect([...dialog!.querySelectorAll('h3')].map((h) => h.textContent?.trim())).toEqual(['Unreleased']);
+});
+
+it('shows the active folder, and once the one mani was started from (M8.5-17)', async () => {
+	app.folder = '/u/mani';
+	app.folders = { path: '/u/mani', home: '/u/mani', recent: [], schedules: 0, replying: 0, found: { path: '/w/old', agents: 2, conversations: 1 } };
+	await render();
+	expect(document.querySelector('[aria-label="Active folder: Home"]')).not.toBeNull();
+	const notice = document.querySelector('.banner[role="status"]')!;
+	expect(notice.textContent).toContain('2 agents and 1 conversation');
+	expect(notice.textContent).toContain('/w/old');
+
+	const dismiss = vi.spyOn(foldersApi, 'dismiss').mockResolvedValue(null);
+	vi.mocked(loadFolders).mockClear();
+	[...notice.querySelectorAll('button')].find((b) => b.textContent === 'Dismiss')!.click();
+	await vi.advanceTimersByTimeAsync(0);
+	expect(dismiss).toHaveBeenCalledOnce();
+	expect(loadFolders).toHaveBeenCalledOnce(); // mani says whether it is gone
+});
+
+it('a page left on another folder says so and offers a reload', async () => {
+	app.folder = '/w/a';
+	app.moved = true;
+	await render();
+	const alert = document.querySelector('.banner[role="alert"]')!;
+	expect(alert.textContent).toContain('mani moved to another folder');
+	expect(alert.querySelector('button')?.textContent).toBe('Reload');
 });
