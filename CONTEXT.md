@@ -175,8 +175,17 @@ request, done, error. An application concept. The UI consumes it to render. Dist
 
 **Memory**:
 The sequence of messages of the current turn passed to the LLM. A port in `core`; the default
-implementation is in-memory.
+implementation is in-memory. What an Agent keeps from one run to the next is its **Notes**.
 _Avoid_: History, Context, Conversation.
+
+**Notes**:
+The Markdown files an Agent writes for itself in one run and finds again in the next. Declared in
+`context.notes`: a folder per Agent, shared only when two Manifests name the same one. The index
+(`NOTES.md`) is put in front of the model at every LLM call, as data and not as instructions; the
+Agent opens the other files on demand with `notes_read` and changes them with `notes_write`. They
+are plain files, so a person can read and correct them. Distinct from `Memory` (the messages of
+the current turn) and from the `Session` (a conversation).
+_Avoid_: Memory, Knowledge, Notebook.
 
 **Session**:
 A distinct conversation, with its `Memory`, a `Plan` (todo) and metadata (id, title, timestamps,
