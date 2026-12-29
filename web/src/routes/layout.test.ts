@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
 import { app, loadApprovals } from '#lib/state.svelte.ts';
@@ -10,6 +10,13 @@ vi.mock('#lib/state.svelte.ts', async (orig) => ({
 	loadProviders: vi.fn(),
 	loadApprovals: vi.fn()
 }));
+
+// The first import compiles the page and its components: on a busy machine that
+// alone can outlast a test's 5 s, so it has its own, longer timeout.
+let Layout: typeof import('./+layout.svelte').default;
+beforeAll(async () => {
+	Layout = (await import('./+layout.svelte')).default;
+}, 30_000);
 
 let component: ReturnType<typeof createClassComponent> | undefined;
 let visibility: DocumentVisibilityState = 'visible';
@@ -32,7 +39,6 @@ afterEach(() => {
 });
 
 async function render() {
-	const Layout = (await import('./+layout.svelte')).default;
 	const children = createRawSnippet(() => ({ render: () => '<p>page</p>' }));
 	component = createClassComponent({ component: Layout, target: document.body, props: { children } });
 	await tick();

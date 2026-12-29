@@ -66,3 +66,8 @@ web/playwright-report/
 .github/instructions/
 .github/prompts/
 .github/copilot/
+
+/.claude/
+/.impeccable/
+/web/DEVELOPMENT.md
+/web/milestones/

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { createClassComponent } from 'svelte/legacy';
 import type { Schedule } from '#lib/api/types.ts';
@@ -74,6 +74,13 @@ vi.mock('#lib/schedules/schedules.ts', async (orig) => ({
 	addTrigger: vi.fn()
 }));
 
+// The first import compiles the page and its components: on a busy machine that
+// alone can outlast a test's 5 s, so it has its own, longer timeout.
+let Page: typeof import('./+page.svelte').default;
+beforeAll(async () => {
+	Page = (await import('./+page.svelte')).default;
+}, 30_000);
+
 let component: ReturnType<typeof createClassComponent> | undefined;
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
@@ -90,7 +97,6 @@ afterEach(() => {
 });
 
 async function render() {
-	const Page = (await import('./+page.svelte')).default;
 	component = createClassComponent({ component: Page, target: document.body });
 	await tick();
 	await tick();

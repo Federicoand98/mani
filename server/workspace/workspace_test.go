@@ -327,8 +327,9 @@ func TestStatic_ServesTheAppAndFallsBackToIndex(t *testing.T) {
 	if w := get("/_app/immutable/missing.js"); w.Code != 404 {
 		t.Errorf("missing asset: %d, want 404", w.Code)
 	}
-	// The mux cleans the path with a redirect; the handler cleans it again.
-	if w := get("/../../etc/passwd"); w.Code != http.StatusMovedPermanently && !strings.Contains(w.Body.String(), "console") {
+	// The mux cleans the path with a redirect (301, or 307 in newer Go versions);
+	// the handler cleans it again.
+	if w := get("/../../etc/passwd"); w.Code != http.StatusMovedPermanently && w.Code != http.StatusTemporaryRedirect && !strings.Contains(w.Body.String(), "console") {
 		t.Errorf("traversal: %d %q", w.Code, w.Body.String())
 	}
 	if w := get("/api/nope"); w.Code != 401 {
