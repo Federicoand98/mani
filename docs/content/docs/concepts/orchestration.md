@@ -39,8 +39,12 @@ capabilities:
 
 The model decides when to delegate. The subagent starts with **empty memory** and returns only
 its final answer, so a long exploration costs the parent one tool result instead of fifty
-messages. Its own policy applies: a read-only researcher stays read-only even when the parent can
-write.
+messages. With a `tools` list it has only those: a read-only researcher stays read-only even when
+the parent can write.
+
+A subagent can also be another manifest, `- agent: ./reviewer.yaml`, with its own model, workspace,
+policy and limits. The strictest permission of the chain applies, so delegating never gets around a
+`deny`. The [delegation guide](../../guides/delegation/) builds one.
 
 Use it when the work needs judgement that you cannot script, and when the sub-task's transcript
 is noise for the caller.

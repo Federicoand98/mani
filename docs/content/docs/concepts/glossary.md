@@ -49,8 +49,9 @@ environment does not define that name. The environment always wins.
 **Source** — where a run came from: `cli`, `tui`, `server`, `mcp`, `batch`, `flow`, or
 `trigger:<name>`.
 
-**Subagent** — a named delegate declared in `capabilities.subagents` and reached through the
-`delegate` tool. Starts with empty memory, returns only its final answer.
+**Subagent** — a named delegate declared in `capabilities.subagents`, written there or cited as
+another manifest, and reached through the `delegate` tool. Starts with empty memory, returns only
+its final answer.
 
 **Tool** — something the model can call. Built-in (`read`, `bash`, `fetch`, …), from an MCP
 server, or an external process declared in the manifest.

@@ -36,7 +36,7 @@ content/
     ├── _index.md          the documentation landing page
     ├── getting-started/   install · first-agent
     ├── concepts/          manifest · agent-loop · governance · runs · orchestration · glossary
-    ├── guides/            structured-output · triggers · batch · flows · custom-tools · editor-mcp · service
+    ├── guides/            structured-output · triggers · batch · flows · delegation · custom-tools · editor-mcp · service
     ├── reference/         cli · manifest · flow · tools · http-api · events
     ├── demos.md
     ├── troubleshooting.md

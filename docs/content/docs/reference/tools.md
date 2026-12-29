@@ -154,7 +154,8 @@ Hands a sub-task to a subagent, which starts with empty memory and returns only 
 
 With no `capabilities.subagents` declared, the tool takes `task` and an optional `instructions`
 and spawns a child with the parent's tools. With subagents declared, it takes `task` and `agent`,
-and only the named ones are reachable:
+and only the named ones are reachable. A subagent is written in the manifest, or is another
+manifest cited with `agent`:
 
 ```yaml
 capabilities:
@@ -164,14 +165,17 @@ capabilities:
       description: "read-only code exploration, reports file:line"
       prompt: "Explore and report. Never edit."
       tools: [read, grep]
+    - agent: ./agents/reviewer.yaml
 ```
 
 ```json
 { "agent": "researcher", "task": "Where is the permission gate invoked?" }
 ```
 
-A subagent's own tool list and policy apply, so a read-only researcher stays read-only even when
-the parent can write. `limits.subagent_depth` (default 5) caps nesting.
+A subagent that lists `tools` has only those, so a read-only researcher stays read-only even when the
+parent can write; without `tools` it has all of the parent's except `delegate`. It runs under the parent's policy; a cited agent adds its own, and the strictest
+permission applies. `limits.subagent_depth` (default 5) caps nesting. See the
+[delegation guide](../../guides/delegation/).
 
 ## Adding your own
 

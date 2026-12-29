@@ -35,7 +35,7 @@ capabilities:
 policy:
   tools: { default: deny, read: allow, grep: allow }
   rules:
-    - { tool: read, pattern: '\.env$', action: deny, label: "secrets" }
+    - { tool: read, pattern: '\.env\b', action: deny, label: "secrets" }
 
 output:
   schema:

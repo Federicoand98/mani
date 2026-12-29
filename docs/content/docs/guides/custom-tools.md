@@ -1,7 +1,7 @@
 ---
 title: Add a tool in any language
 description: "Turn a script into a governed tool by declaring it in the manifest: JSON on stdin, JSON on stdout, no plugin SDK."
-weight: 5
+weight: 6
 ---
 
 Goal: the agent can call your code — a Python lookup, a shell script, a Go binary — with the same

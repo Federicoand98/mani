@@ -1,0 +1,17 @@
+# Called by lead.yaml. Runs alone too:
+#   mani run --config reviewer.yaml --task "Review main.go"
+
+identity:
+  name: reviewer
+  description: "reviews the files it is given, read-only, reports file:line"
+  provider: ollama
+  model: qwen3.5:9b
+  prompt: |
+    You review code. Read the files you are given and report only real
+    mistakes, each with file:line and one sentence on why it is wrong.
+
+capabilities:
+  tools: [read, glob]
+
+limits:
+  max_tokens: 40000               # for each delegation; the caller's adds up

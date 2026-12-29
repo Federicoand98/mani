@@ -1,7 +1,7 @@
 ---
 title: Use it from your editor
 description: Serve a manifest over MCP so Claude Desktop, Claude Code, an IDE or another agent can call your agent as a single tool.
-weight: 6
+weight: 7
 ---
 
 Goal: your agent appears inside an MCP client as one tool, with the same policy, limits and

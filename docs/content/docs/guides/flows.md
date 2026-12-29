@@ -223,4 +223,4 @@ pick a number: run once without a cap and read it.
 - stdout carrying only the records of the `result:` step, as JSONL.
 - A rerun that makes no model calls.
 
-Next: [add a tool in any language](../custom-tools/), or the [flow file reference](../../reference/flow/).
+Next: [let agents call each other](../delegation/), or the [flow file reference](../../reference/flow/).

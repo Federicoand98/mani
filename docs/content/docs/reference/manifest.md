@@ -83,6 +83,7 @@ capabilities:
       prompt: "..."
       tools: [read, grep]
       model: ""                  # "" inherits the parent's model
+    - agent: ./reviewer.yaml     # or another manifest
 ```
 
 `workspace` confines every filesystem tool with a path check, so a path outside it is refused
@@ -191,6 +192,42 @@ vocabulary.
 A subagent is a named delegate with its own prompt, tools and model. It starts with **empty
 memory** and returns only its final answer to the caller, which is what keeps a long sub-task from
 filling the parent's context. `limits.subagent_depth` caps how deep delegation can nest.
+
+An entry of `capabilities.subagents` is written in the manifest, or cites another one with `agent`:
+
+```yaml
+capabilities:
+  tools: [read, grep, delegate]
+  subagents:
+    - name: researcher
+      description: "read-only code exploration, reports file:line"
+      prompt: "Explore and report. Never edit."
+      tools: [read, grep]
+    - agent: ./agents/reviewer.yaml
+```
+
+| Key | Written in the manifest | With `agent` |
+|---|---|---|
+| `agent` | not set | The path of another agent manifest, relative to the file that cites it. Absolute paths are refused. |
+| `name` | required | Default: `identity.name` of the file. Unique among the subagents. |
+| `description` | required | Default: `identity.description` of the file. It is what the model reads to choose. |
+| `prompt` | The subagent's system prompt. | not allowed, the file has its own |
+| `model` | Empty inherits the caller's. | not allowed, the file has its own |
+| `tools` | Tools from the caller's `capabilities.tools`: one the caller does not declare makes the delegation fail. Empty means all the caller's tools, MCP ones included, except `delegate`. | not allowed, the file has its own |
+
+Subagents need `delegate` in `capabilities.tools`.
+
+A cited agent runs with its own prompt, model, tools, workspace and limits. The file is read again
+at every delegation. `mani validate` reads it too: a file that is missing, invalid or a flow is an
+error on the line that cites it.
+
+The strictest policy of the chain wins. A subagent written in the manifest has no policy of its own and
+runs under the caller's. A cited agent runs under its own policy **and** that of every caller: any
+`deny` denies, otherwise any `ask` makes one request, and `rules`, `redact` and `network` of all of
+them hold. What it uses counts in the limits of every caller. An agent that is already running in
+the chain cannot be called again.
+
+The [delegation guide](../../guides/delegation/) has a complete example.
 
 ## `context`
 

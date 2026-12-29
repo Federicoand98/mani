@@ -1,7 +1,7 @@
 ---
 title: Run it as a service
 description: Expose a manifest over HTTP and WebSocket with bearer auth, streaming turns, and approvals answered over the wire.
-weight: 7
+weight: 8
 ---
 
 Goal: other programs talk to your agent over HTTP, with streaming turns and the option to answer
