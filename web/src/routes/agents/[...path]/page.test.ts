@@ -93,7 +93,7 @@ async function editDescription(value = 'changed') {
 it('shows the workbench: name as title, main tabs, Advanced without File, Try in chat, Try agent and YAML on the right', async () => {
 	await render();
 	expect(document.querySelector('h1')?.textContent?.trim()).toBe('helper');
-	expect(labels('Agent settings')).toEqual(['Agent', 'Tools', 'Policy', 'Context']);
+	expect(labels('Agent settings')).toEqual(['Agent', 'Tools', 'Policy', 'Context', 'Notes']);
 	expect(selected('Agent settings')).toBe('Agent');
 	click(button('Advanced options'));
 	expect(labels('Advanced options')).toEqual(['Output', 'Limits', 'Run', 'Records']);
@@ -122,7 +122,7 @@ it('Save stays enabled when the edited file has problems: saving it is allowed',
 	await render();
 	await editDescription('with problems');
 	await vi.waitFor(() => expect(document.body.textContent).toContain('unknown model'));
-	expect(tabs('Agent settings').length).toBe(4);
+	expect(tabs('Agent settings').length).toBe(5);
 	await vi.waitFor(() => expect(button('Save').disabled).toBe(false));
 	click(button('Save'));
 	await vi.waitFor(() => expect(agentsApi.save).toHaveBeenCalledWith(PATH, expect.objectContaining({ version: 'v1', force: false })));
@@ -130,7 +130,7 @@ it('Save stays enabled when the edited file has problems: saving it is allowed',
 
 it('Ctrl+S saves when there are changes', async () => {
 	await render();
-	expect(tabs('Agent settings').length).toBe(4);
+	expect(tabs('Agent settings').length).toBe(5);
 	await editDescription('by keyboard');
 	window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
 	await vi.waitFor(() => expect(agentsApi.save).toHaveBeenCalledWith(PATH, expect.objectContaining({ text: expect.stringContaining('description: by keyboard'), version: 'v1', force: false })));
@@ -177,7 +177,7 @@ it.each([
 it('a save over a file changed on disk is refused, and Overwrite with mine forces it', async () => {
 	vi.mocked(agentsApi.save).mockRejectedValueOnce(new ApiError(409, 'version mismatch'));
 	await render();
-	expect(tabs('Agent settings').length).toBe(4);
+	expect(tabs('Agent settings').length).toBe(5);
 	await editDescription('mine');
 	await vi.waitFor(() => expect(button('Save').disabled).toBe(false));
 	click(button('Save'));

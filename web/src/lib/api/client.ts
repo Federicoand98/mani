@@ -27,6 +27,9 @@ import type {
 	Health,
 	ModelList,
 	ModelLimits,
+	NoteFile,
+	NotesList,
+	NoteWrite,
 	Settings,
 	Provider,
 	ProviderInput,
@@ -129,6 +132,18 @@ export const agentsApi = {
 	templates: () => call<TemplateList>('GET', '/templates'),
 	draft: (text: string, folder: string, path = '') => call<Draft>('POST', '/drafts', { text, folder, path }),
 	endDraft: (id: string) => call<null>('DELETE', '/drafts/' + encodeURIComponent(id))
+};
+
+// The agent's path is one segment, as in schedulesApi.
+const n = (agent: string, name?: string) =>
+	'/notes/' + encodeURIComponent(agent) + (name === undefined ? '' : '/' + encodeURIComponent(name));
+
+export const notesApi = {
+	list: (agent: string) => call<NotesList>('GET', n(agent)),
+	get: (agent: string, name: string) => call<NoteFile>('GET', n(agent, name)),
+	/** 409 when the note changed since body.version, 404 when it is gone. */
+	save: (agent: string, name: string, body: NoteWrite) => call<NoteFile>('PUT', n(agent, name), body),
+	remove: (agent: string, name: string) => call<null>('DELETE', n(agent, name))
 };
 
 export const foldersApi = {

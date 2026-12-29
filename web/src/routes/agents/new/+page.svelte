@@ -5,6 +5,7 @@
 	import type { Problem, Template } from '#lib/api/types.ts';
 	import { Manifest } from '#lib/agents/doc.ts';
 	import { ManifestState } from '#lib/agents/editor.svelte.ts';
+	import { pinned } from '#lib/agents/notes.ts';
 	import { creationBlockers, loadDraft, saveDraft, targetPath, type SetupSection } from '#lib/agents/wizard.ts';
 	import { RISK_CLASS, TOOL_INFO } from '#lib/agents/tools.ts';
 	import AgentWorkbench from '#lib/components/AgentWorkbench.svelte';
@@ -102,7 +103,7 @@
 		try {
 			const draft = await wb?.validated();
 			if (!draft) return;
-			await agentsApi.create(draft.destination, draft.text);
+			await agentsApi.create(draft.destination, pinned(draft.text, draft.destination));
 			savedWorked = worked; saveDraft(null); saved = draft.destination;
 		} catch (e) {
 			saveError = (e as Error).message;
@@ -132,7 +133,7 @@
 		saving = true; saveError = '';
 		try {
 			const destination = targetPath(folder, n);
-			await agentsApi.create(destination, importText);
+			await agentsApi.create(destination, pinned(importText, destination));
 			saveDraft(null); await goto(`/agents/${destination}`);
 		} catch (e) { saveError = (e as Error).message; }
 		finally { saving = false; }

@@ -192,6 +192,27 @@ func (s *Store) update(name string, change func(old string) string) error {
 	})
 }
 
+// Edit rewrites a note that is there from its text, under one lock. When change
+// fails nothing is written, and its error comes back as it is. One that is not
+// there is fs.ErrNotExist.
+func (s *Store) Edit(name string, change func(old string) (string, error)) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	return s.within(false, func(f folder) error {
+		name := f.resolve(name)
+		old, err := f.readAll(name)
+		if err != nil {
+			return err
+		}
+		text, err := change(old)
+		if err != nil {
+			return err
+		}
+		return f.write(name, text)
+	})
+}
+
 // Delete removes a note. One that is not there is fs.ErrNotExist.
 func (s *Store) Delete(name string) error {
 	if err := checkName(name); err != nil {

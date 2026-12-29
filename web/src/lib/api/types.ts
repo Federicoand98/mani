@@ -235,6 +235,11 @@ export interface AgentFile {
   text: string;
   version: string;
   problems: Problem[];
+  /**
+   * NotesPath is the folder its Notes have from its name, when they are on
+   * and the manifest writes none.
+   */
+  notesPath?: string;
 }
 /**
  * Problem is a manifest problem with its line (0 when unknown).
@@ -263,6 +268,45 @@ export interface CheckInput {
 }
 export interface CheckResult {
   problems: Problem[];
+  /**
+   * NotesSharedWith are the other agents of the folder that keep their Notes
+   * in the same place as this text.
+   */
+  notesSharedWith?: AgentRef[];
+}
+/**
+ * NotesList is the Notes of a saved agent and the space they take. Folder is
+ * relative to the working directory, with forward slashes.
+ */
+export interface NotesList {
+  enabled: boolean; // false = context.notes is off, and nothing else is set
+  folder: string;
+  files: Note[];
+  bytes: number /* int64 */;
+  maxBytes: number /* int64 */;
+  maxFiles: number /* int */;
+  maxFileBytes: number /* int64 */;
+  maxIndexBytes: number /* int64 */;
+}
+export interface Note {
+  name: string;
+  size: number /* int64 */;
+}
+/**
+ * NoteFile is a note as the editor needs it, with the version a save must match.
+ */
+export interface NoteFile {
+  name: string;
+  text: string;
+  version: string;
+}
+/**
+ * NoteWrite saves a note, like AgentWrite a manifest.
+ */
+export interface NoteWrite {
+  text: string;
+  version?: string;
+  force?: boolean;
 }
 /**
  * FolderList is the subfolders of one folder, for the workspace picker.

@@ -99,6 +99,7 @@ afterEach(() => {
 it('renders the title and primary label and calls onprimary on click', () => {
 	mount();
 	expect(document.querySelector('h1')?.textContent?.trim()).toBe('New agent');
+	expect(tabs('Agent settings').some((item) => item.textContent?.trim() === 'Notes')).toBe(false); // there is no saved agent yet
 	click(button('Create agent'));
 	expect(onprimary).toHaveBeenCalledTimes(1);
 });

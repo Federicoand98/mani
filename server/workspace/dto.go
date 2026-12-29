@@ -218,6 +218,9 @@ type AgentFile struct {
 	Text     string    `json:"text"`
 	Version  string    `json:"version"`
 	Problems []Problem `json:"problems"`
+	// NotesPath is the folder its Notes have from its name, when they are on
+	// and the manifest writes none.
+	NotesPath string `json:"notesPath,omitempty"`
 }
 
 // Problem is a manifest problem with its line (0 when unknown).
@@ -244,6 +247,41 @@ type CheckInput struct {
 
 type CheckResult struct {
 	Problems []Problem `json:"problems"`
+	// NotesSharedWith are the other agents of the folder that keep their Notes
+	// in the same place as this text.
+	NotesSharedWith []AgentRef `json:"notesSharedWith,omitempty"`
+}
+
+// NotesList is the Notes of a saved agent and the space they take. Folder is
+// relative to the working directory, with forward slashes.
+type NotesList struct {
+	Enabled       bool   `json:"enabled"` // false = context.notes is off, and nothing else is set
+	Folder        string `json:"folder"`
+	Files         []Note `json:"files"`
+	Bytes         int64  `json:"bytes"`
+	MaxBytes      int64  `json:"maxBytes"`
+	MaxFiles      int    `json:"maxFiles"`
+	MaxFileBytes  int64  `json:"maxFileBytes"`
+	MaxIndexBytes int64  `json:"maxIndexBytes"`
+}
+
+type Note struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// NoteFile is a note as the editor needs it, with the version a save must match.
+type NoteFile struct {
+	Name    string `json:"name"`
+	Text    string `json:"text"`
+	Version string `json:"version"`
+}
+
+// NoteWrite saves a note, like AgentWrite a manifest.
+type NoteWrite struct {
+	Text    string `json:"text"`
+	Version string `json:"version,omitempty"`
+	Force   bool   `json:"force,omitempty"`
 }
 
 // FolderList is the subfolders of one folder, for the workspace picker.

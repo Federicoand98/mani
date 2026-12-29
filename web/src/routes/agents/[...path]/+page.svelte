@@ -5,6 +5,7 @@
 	import { AgentEditor } from '#lib/agents/editor.svelte.ts';
 	import { sectionFor, type SetupSection } from '#lib/agents/wizard.ts';
 	import AgentWorkbench from '#lib/components/AgentWorkbench.svelte';
+	import NotesPanel from '#lib/components/NotesPanel.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
 	import { toast, pageTitle } from '#lib/state.svelte.ts';
@@ -18,6 +19,7 @@
 	const first = asked ? sectionFor({ path: asked, line: 0, message: '' }) : 'agent';
 	let section = $state<SetupSection>(first === 'file' ? 'agent' : first);
 	let trialBusy = $state(false);
+	let noteDirty = $state(false);
 
 	onMount(() => {
 		ed.load();
@@ -29,7 +31,7 @@
 			}
 		};
 		const unload = (e: BeforeUnloadEvent) => {
-			if (ed.dirty) e.preventDefault();
+			if (ed.dirty || noteDirty) e.preventDefault();
 		};
 		window.addEventListener('keydown', keys);
 		window.addEventListener('beforeunload', unload);
@@ -42,7 +44,7 @@
 	});
 
 	beforeNavigate((nav) => {
-		if (ed.dirty && !confirm(t.leave)) nav.cancel();
+		if ((ed.dirty || noteDirty) && !confirm(t.leave)) nav.cancel();
 	});
 
 	// A file reloaded from disk while clean: say so, quietly.
@@ -85,6 +87,7 @@
 				{#if ed.dirty}<span class="badge warn">{t.unsaved}</span>{/if}
 				<a class="btn secondary" href="/chat?agent={encodeURIComponent(path)}"><Icon name="chat" size={16} />{t.tryInChat}</a>
 			{/snippet}
+			{#snippet notes()}<NotesPanel {path} version={ed.version} active={section === 'notes'} bind:dirty={noteDirty} />{/snippet}
 			{#if ed.conflict}
 				<div class="banner error" role="alert">
 					<Icon name="warn" />

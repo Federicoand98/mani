@@ -289,6 +289,40 @@ it('adds deny-only block rules, redaction and host lists', () => {
 	expect(ed.text).toContain('# Keep this final note.');
 });
 
+it('turns the notes on with their folder, and says who shares it', () => {
+	const ed = setup('context');
+	const box = [...document.querySelectorAll('label')].find((l) => l.textContent?.trim() === 'Keep notes between runs')?.querySelector('input');
+	const folder = () => document.querySelector<HTMLInputElement>('input[data-path="context.notes.path"]');
+	const hidden = () => !folder() || folder()!.closest('[hidden]') !== null;
+	expect(box?.checked).toBe(false);
+	expect(hidden()).toBe(true);
+	box!.click();
+	flushSync();
+	expect(ed.map(['context', 'notes'])).toEqual({ enabled: true, path: 'notes/helper' });
+	expect(hidden()).toBe(false);
+	expect(document.querySelector(`label[for="${folder()!.id}"]`)?.textContent?.trim()).toBe('Notes folder');
+	input('context.notes.path', 'shared');
+	expect(ed.str(['context', 'notes', 'path'])).toBe('shared');
+
+	const warning = () => document.querySelector('[data-section="context"]')?.textContent;
+	expect(warning()).not.toContain('Also used by');
+	ed.notesSharedWith = [{ name: 'a', path: 'a.yaml' }, { name: 'b', path: 'b.yaml' }];
+	flushSync();
+	expect(warning()).toContain('Also used by a, b');
+
+	box!.click();
+	flushSync();
+	expect(ed.map(['context', 'notes'])).toEqual({ enabled: false });
+	ed.notesPath = 'notes/before-the-rename'; // off and on again: the notes it has
+	box!.click();
+	flushSync();
+	expect(ed.str(['context', 'notes', 'path'])).toBe('notes/before-the-rename');
+	box!.click();
+	flushSync();
+	expect(hidden()).toBe(true);
+	expect(ed.text).toContain('# Keep this final note.');
+});
+
 it('edits context strategies, all seven limits, every trigger type and scheduler and journal fields', () => {
 	const ed = setup('context');
 	input('context.compaction.mode', 'summary');

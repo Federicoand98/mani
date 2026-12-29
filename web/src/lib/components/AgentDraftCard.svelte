@@ -2,6 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { outline } from '../agents/draft.ts';
 	import { agentHref } from '../agents/files.ts';
+	import { pinned } from '../agents/notes.ts';
 	import { loadDraft, saveDraft } from '../agents/wizard.ts';
 	import { agentsApi } from '../api/client.ts';
 	import type { AgentDraft } from '../api/types.ts';
@@ -36,7 +37,7 @@
 		saving = true;
 		error = '';
 		try {
-			await agentsApi.create(draft.path, draft.text);
+			await agentsApi.create(draft.path, pinned(draft.text, draft.path));
 			savedHere = true;
 			onsaved?.();
 		} catch (e) {

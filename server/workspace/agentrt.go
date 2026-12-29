@@ -243,6 +243,7 @@ func (a *agentRuntimes) close() {
 type calledAgents struct {
 	s       *Server
 	offered []app.AgentRef
+	trial   *trialNotes // nil unless a trial calls them
 }
 
 // agentsInChat offers the agents of the folder, and agent-builder.
@@ -275,7 +276,10 @@ func (c calledAgents) Load(file string) (manifest.Spec, error) {
 		return spec, err
 	}
 	c.s.anchor(&spec)
-	return spec, nil
+	if c.trial != nil {
+		err = c.trial.use(&spec)
+	}
+	return spec, err
 }
 
 // delegates reports whether the agent can call others.
@@ -355,4 +359,7 @@ func (s *Server) anchor(spec *manifest.Spec) {
 	}
 	spec.Observability.Journal.Path = at(spec.Observability.Journal.Path)
 	spec.Run.Scheduler.Path = at(spec.Run.Scheduler.Path)
+	if spec.Context.Notes.Enabled {
+		spec.Context.Notes.Path = at(spec.NotesPath())
+	}
 }

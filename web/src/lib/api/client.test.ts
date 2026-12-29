@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api, ApiError, approvalsApi, call } from './client.ts';
+import { api, ApiError, approvalsApi, call, notesApi } from './client.ts';
 
 function respond(status: number, body: unknown) {
 	return vi.fn().mockResolvedValue(new Response(body === undefined ? null : JSON.stringify(body), { status }));
@@ -52,6 +52,23 @@ describe('call', () => {
 		vi.stubGlobal('fetch', f);
 		await api.models('a/b');
 		expect(f.mock.calls[0][0]).toBe('/api/providers/a%2Fb/models');
+	});
+});
+
+describe('notesApi', () => {
+	it('puts the manifest path in one segment, and the note in the next', async () => {
+		const f = vi.fn().mockImplementation(async () => new Response('{}'));
+		vi.stubGlobal('fetch', f);
+		const body = { text: 'x', version: 'v1', force: false };
+		await notesApi.list('agents/a.yaml');
+		await notesApi.get('agents/a.yaml', 'my notes.md');
+		await notesApi.save('agents/a.yaml', 'NOTES.md', body);
+		await notesApi.remove('agents/a.yaml', 'NOTES.md');
+		const at = '/api/notes/agents%2Fa.yaml';
+		expect(f.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+			['GET', at], ['GET', at + '/my%20notes.md'], ['PUT', at + '/NOTES.md'], ['DELETE', at + '/NOTES.md']
+		]);
+		expect(JSON.parse(f.mock.calls[2][1].body)).toEqual(body);
 	});
 });
 

@@ -18,10 +18,10 @@ func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleCreateDraft starts a trial conversation with a manifest that is not
-// saved yet (M4-4). It lives in memory only: its Runtime keeps no journal, and
-// its messages never reach .mani/sessions. Folder places the manifest, so its
-// relative paths and !include resolve as they will once saved. Path, when the
-// text is an edit of a saved file, wins over Folder.
+// saved yet (M4-4). It lives in memory only: its Runtime keeps no journal, its
+// messages never reach .mani/sessions, and its Notes are a copy (M9-15). Folder
+// places the manifest, so its relative paths and !include resolve as they will
+// once saved. Path, when the text is an edit of a saved file, wins over Folder.
 func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	var in DraftInput
 	if err := readJSON(r, &in); err != nil {
@@ -56,6 +56,18 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	s.anchor(&spec)
 	spec.Observability.Journal.Enabled = false
 
+	trial := &trialNotes{}
+	started := false
+	defer func() {
+		if !started {
+			trial.end()
+		}
+	}()
+	if err := trial.use(&spec); err != nil {
+		writeError(w, http.StatusBadRequest, "the agent cannot start: "+err.Error())
+		return
+	}
+
 	source := calledAgents{s: s}
 	if delegates(spec) { // a trial is a chat; its list stays the one of its start
 		offered, err := s.folderAgents()
@@ -65,6 +77,7 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		source = s.agentsInChat(offered)
 	}
+	source.trial = trial
 	rt, err := buildAgent(s.chats.ctx, spec, app.WithAgents(source))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "the agent cannot start: "+err.Error())
@@ -80,7 +93,8 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	closed := c.ctx.Err() != nil
 	if !closed {
-		c.drafts[sess.ID] = &draft{rt: rt, store: store}
+		c.drafts[sess.ID] = &draft{rt: rt, store: store, notes: trial}
+		started = true
 	}
 	c.mu.Unlock()
 	if closed {
@@ -129,6 +143,6 @@ func (s *Server) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 	delete(c.drafts, id)
 	delete(c.allowed, id)
 	c.mu.Unlock()
-	d.rt.Close()
+	d.close()
 	w.WriteHeader(http.StatusNoContent)
 }

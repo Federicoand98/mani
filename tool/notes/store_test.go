@@ -142,6 +142,44 @@ func TestCutIndex(t *testing.T) {
 	}
 }
 
+// to is a change for Edit that ignores the text there.
+func to(text string) func(string) (string, error) {
+	return func(string) (string, error) { return text, nil }
+}
+
+func TestStore_EditChangesOnlyANoteThatIsThere(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alpha")
+	s := open(t, dir)
+	if err := s.Edit("log.md", to("new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Edit without a folder = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Edit made the folder: %v", err)
+	}
+	put(t, filepath.Join(dir, "log.md"), "")
+	if err := s.Edit("other.md", to("new")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Edit of a missing note = %v, want fs.ErrNotExist", err)
+	}
+
+	const edits = 20 // in parallel: each one reads what the others wrote
+	var wg sync.WaitGroup
+	for range edits {
+		wg.Go(func() {
+			if err := s.Edit("log.md", func(old string) (string, error) { return old + "x", nil }); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	stop := errors.New("stop")
+	if err := s.Edit("log.md", func(string) (string, error) { return "lost", stop }); !errors.Is(err, stop) {
+		t.Errorf("Edit = %v, want the error of the change", err)
+	}
+	if got := onDisk(t, dir); len(got) != 1 || got["log.md"] != strings.Repeat("x", edits) {
+		t.Errorf("on disk = %q, want log.md alone with the %d edits", got, edits)
+	}
+}
+
 // refused fails unless every operation on name is an error.
 func refused(t *testing.T, s *Store, name string) {
 	t.Helper()
@@ -150,6 +188,7 @@ func refused(t *testing.T, s *Store, name string) {
 	}
 	for op, err := range map[string]error{
 		"Replace": s.Replace(name, "changed"), "Append": s.Append(name, "changed"), "Delete": s.Delete(name),
+		"Edit": s.Edit(name, to("changed")),
 	} {
 		if err == nil {
 			t.Errorf("%s(%q) was accepted", op, name)
@@ -250,6 +289,7 @@ func TestStore_Limits(t *testing.T) {
 	}{
 		{"a file at its limit", 0, 0, func(s *Store) error { return s.Replace("a.md", full) }, true},
 		{"a file over it", 0, 0, func(s *Store) error { return s.Replace("a.md", full+"x") }, false},
+		{"an edit over it", 1, 1, func(s *Store) error { return s.Edit("000.md", to(full+"x")) }, false},
 		{"append up to the file limit", 1, MaxFileBytes - 2, func(s *Store) error { return s.Append("000.md", "y") }, true},
 		{"append over it, with the new line", 1, MaxFileBytes - 2, func(s *Store) error { return s.Append("000.md", "yy") }, false},
 		{"the index at its limit", 0, 0, func(s *Store) error { return s.Replace(IndexName, full[:MaxIndexBytes]) }, true},

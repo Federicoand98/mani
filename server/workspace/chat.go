@@ -78,6 +78,12 @@ type chats struct {
 type draft struct {
 	rt    *app.Runtime
 	store session.Store // in memory: nothing of a trial reaches the disk
+	notes *trialNotes
+}
+
+func (d *draft) close() {
+	d.rt.Close()
+	d.notes.end()
 }
 
 type turn struct {
@@ -165,7 +171,7 @@ func (c *chats) close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for id, d := range c.drafts {
-		d.rt.Close()
+		d.close()
 		delete(c.drafts, id)
 	}
 }
@@ -636,7 +642,7 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 // or the one of the conversation. Called with c.mu held.
 func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int, mentioned string) (*app.Runtime, func(), string, error) {
 	if d := c.drafts[sess.ID]; d != nil {
-		return d.rt, func() {}, "", nil
+		return d.rt, d.notes.hold(), "", nil
 	}
 	if mentioned != "" {
 		return c.mentioned(c.ctx, st, mentioned, sess)

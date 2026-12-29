@@ -9,7 +9,9 @@ export const MAIN_SECTIONS = [
 export const ADVANCED_SECTIONS = [
 	['output', 'Output'], ['limits', 'Limits'], ['run', 'Run'], ['records', 'Records'], ['file', 'File']
 ] as const;
-export type SetupSection = typeof MAIN_SECTIONS[number][0] | typeof ADVANCED_SECTIONS[number][0];
+/** Of a saved agent only: what it wrote, not a part of its manifest. */
+export const NOTES_SECTION = ['notes', 'Notes'] as const;
+export type SetupSection = typeof MAIN_SECTIONS[number][0] | typeof NOTES_SECTION[0] | typeof ADVANCED_SECTIONS[number][0];
 
 export type Draft = {
 	template: string;

@@ -1,11 +1,15 @@
 package workspace
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Federicoand98/mani/app"
+	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/server/wire"
 )
 
@@ -115,4 +119,112 @@ func TestDraft_APathOutsideTheFolderIsRefused(t *testing.T) {
 			t.Errorf("%s: %d %q, want 400 about the working directory", path, code, apiErr.Error)
 		}
 	}
+}
+
+// M9-15: a trial finds the notes there are and works on a copy of them, which
+// goes away with it. An agent it calls does the same.
+func TestDraft_NotesWorkOnACopy(t *testing.T) {
+	const (
+		readIndex = `call notes_read {"name":"NOTES.md"}`
+		newIndex  = `call notes_write {"name":"NOTES.md","action":"replace","content":"new"}`
+	)
+	start := func(t *testing.T) (e *chatEnv, temp string) {
+		t.Chdir(t.TempDir())
+		e = newAgentEnv(t)
+		write(t, e.dir, "agents/a.yaml", keeper("a", "notes/a"))
+		write(t, e.dir, "notes/a/NOTES.md", "old")
+		temp = t.TempDir()
+		for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+			t.Setenv(k, temp)
+		}
+		return e, temp
+	}
+	nothingLeft := func(t *testing.T, e *chatEnv, temp string) {
+		t.Helper()
+		if entries, err := os.ReadDir(temp); err != nil || len(entries) != 0 {
+			t.Errorf("left in the temporary folder: %v, %v", entries, err)
+		}
+		if got := readFile(t, e.dir, "notes/a/NOTES.md"); got != "old" {
+			t.Errorf("the note of the folder = %q, want it untouched", got)
+		}
+	}
+	endTrial := func(e *chatEnv, d Draft) {
+		if code := e.api("DELETE", "/api/drafts/"+d.ID, "", nil); code != 204 {
+			e.t.Errorf("end the trial: %d", code)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, text, path string
+		writer, reader   string // who writes, then who reads it back
+		end              func(e *chatEnv, d Draft)
+	}{
+		{"its own", keeper("a", "notes/a"), "agents/a.yaml", "", "", endTrial},
+		{"until the folder closes", keeper("a", "notes/a"), "agents/a.yaml", "", "", func(e *chatEnv, _ Draft) { e.srv.Close() }},
+		{"of an agent it calls", caller("lead", "a.yaml"), "agents/lead.yaml", "delegate a: ", "delegate a: ", endTrial},
+		{"shared with an agent it calls", caller("lead", "a.yaml") + notesOn("./notes/a"), "agents/lead.yaml", "delegate a: ", "", endTrial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, temp := start(t)
+			var d Draft
+			if code := e.api("POST", "/api/drafts", `{"text":`+quote(tc.text)+`,"path":`+quote(tc.path)+`}`, &d); code != 201 {
+				t.Fatalf("create: %d", code)
+			}
+			ws, err := e.dialPath("/api/drafts/"+d.ID+"/ws", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ws.replyTo(tc.reader + readIndex); !strings.HasSuffix(got, ": old") {
+				t.Errorf("before: %q, want the note of the folder", got)
+			}
+			wrote := ws.replyTo(tc.writer + newIndex)
+			if got := ws.replyTo(tc.reader + readIndex); !strings.HasSuffix(got, ": new") {
+				t.Errorf("after %q: %q, want what the trial wrote", wrote, got)
+			}
+			ws.conn.CloseNow()
+			tc.end(e, d)
+			nothingLeft(t, e, temp)
+		})
+	}
+
+	t.Run("ended while it replies", func(t *testing.T) {
+		e, temp := start(t)
+		var d Draft
+		text := keeper("a", "notes/a") + "policy: { tools: { notes_write: ask } }\n"
+		if code := e.api("POST", "/api/drafts", `{"text":`+quote(text)+`,"path":"agents/a.yaml"}`, &d); code != 201 {
+			t.Fatalf("create: %d", code)
+		}
+		ws, err := e.dialPath("/api/drafts/"+d.ID+"/ws", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ws.send(wire.ClientMsg{Type: "input", Input: newIndex})
+		ws.collect("permission_request")
+		c := e.srv.chats
+		c.mu.Lock()
+		trial := c.drafts[d.ID].notes
+		c.mu.Unlock()
+		other := trial.hold() // as a reply slow to stop
+		endTrial(e, d)
+		c.wg.Wait()
+		if entries, _ := os.ReadDir(temp); len(entries) != 1 {
+			t.Errorf("the copy went away under a reply: %v", entries)
+		}
+		other()
+		nothingLeft(t, e, temp)
+	})
+
+	t.Run("of an agent that cannot start", func(t *testing.T) {
+		e, temp := start(t)
+		orig := buildAgent
+		t.Cleanup(func() { buildAgent = orig })
+		buildAgent = func(context.Context, manifest.Spec, ...app.BuildOption) (*app.Runtime, error) {
+			return nil, errors.New("no MCP server")
+		}
+		var apiErr APIError
+		if code := e.api("POST", "/api/drafts", `{"text":`+quote(keeper("a", "notes/a"))+`,"path":"agents/a.yaml"}`, &apiErr); code != 400 {
+			t.Errorf("create: %d %q", code, apiErr.Error)
+		}
+		nothingLeft(t, e, temp)
+	})
 }

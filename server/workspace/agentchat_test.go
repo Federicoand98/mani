@@ -560,6 +560,22 @@ func TestAgentChat_TheJournalRecordsWebRuns(t *testing.T) {
 	}
 }
 
+// Notes count from the working folder too, written in the manifest or not.
+func TestAgentChat_NotesAreKeptInTheFolder(t *testing.T) {
+	for name, path := range map[string]string{"default": "", "relative": "notes/a"} {
+		t.Run(name, func(t *testing.T) {
+			t.Chdir(t.TempDir()) // where mani web was started
+			e := newAgentEnv(t)
+			write(t, e.dir, "agents/a.yaml", keeper("a", path))
+			ws := e.mustDial(e.createWithAgent("agents/a.yaml").ID)
+			reply := ws.replyTo(`call notes_write {"name":"NOTES.md","action":"replace","content":"seen"}`)
+			if got := readFile(t, e.dir, "notes/a/NOTES.md"); got != "seen" {
+				t.Errorf("note = %q after %q", got, reply)
+			}
+		})
+	}
+}
+
 // M6a: a Decision taken in the console chat is recorded with origin web, an
 // expired request with origin timeout.
 func TestAgentChat_TheJournalRecordsTheOriginOfADecision(t *testing.T) {

@@ -5,9 +5,11 @@
 	import type { MCPTestResult, Secret } from '../api/types.ts';
 	import { BUILTIN_TOOLS, Include, Manifest, type Path } from '../agents/doc.ts';
 	import type { ManifestState } from '../agents/editor.svelte.ts';
+	import { defaultNotesPath, setNotes } from '../agents/notes.ts';
 	import { TOOL_INFO } from '../agents/tools.ts';
 	import { m as t } from '../messages/en.ts';
 	import { app } from '../state.svelte.ts';
+	import Icon from './Icon.svelte';
 	import MarkdownEditor from './MarkdownEditor.svelte';
 	import NativeFolderInput from './NativeFolderInput.svelte';
 
@@ -47,6 +49,8 @@
 	let modelRetry = $state(0);
 	const provider = $derived(ed.str(['identity', 'provider']));
 	const model = $derived(ed.str(['identity', 'model']));
+	const NOTES_PATH: Path = ['context', 'notes', 'path'];
+	const notesEnabled = $derived(ed.bool(['context', 'notes', 'enabled']));
 	const connected = $derived(app.providers.some((p) => p.name === provider && p.enabled));
 	const verdicts = $derived(ed.map(['policy', 'tools']));
 	const fallback = $derived(String(verdicts.default ?? 'allow'));
@@ -154,17 +158,21 @@
 	}
 
 	function set(path: Path, value: unknown) {
+		change(path, (m) => {
+			// A scalar tool reference becomes a mapping only when its fields are edited.
+			if (path[0] === 'capabilities' && path[1] === 'tools' && typeof path[2] === 'number' && path.length > 3) {
+				const parent = path.slice(0, 3);
+				if (typeof m.get(parent) === 'string') m.set(parent, { name: m.str(parent) });
+			}
+			// Emptying the only field of a subagent must not remove the subagent.
+			if (value === '' && path[1] === 'subagents' && path.length === 4) return m.clear(path);
+			patch(m, path, value);
+		});
+	}
+
+	/** Applies an edit that leaves a manifest that parses, or shows why not at path. */
+	function change(path: Path, apply: (m: Manifest) => void) {
 		try {
-			const apply = (m: Manifest) => {
-				// A scalar tool reference becomes a mapping only when its fields are edited.
-				if (path[0] === 'capabilities' && path[1] === 'tools' && typeof path[2] === 'number' && path.length > 3) {
-					const parent = path.slice(0, 3);
-					if (typeof m.get(parent) === 'string') m.set(parent, { name: m.str(parent) });
-				}
-				// Emptying the only field of a subagent must not remove the subagent.
-				if (value === '' && path[1] === 'subagents' && path.length === 4) return m.clear(path);
-				patch(m, path, value);
-			};
 			const candidate = new Manifest(ed.text);
 			apply(candidate);
 			if (!candidate.ok) throw new Error(candidate.errors[0]);
@@ -727,6 +735,17 @@
 			<div hidden={ed.str(['context', 'compaction', 'mode']) === 'summary'}>{@render field(['context', 'compaction', 'keep'], 'Messages to keep', 'number', '20')}</div>
 			{@render field(['context', 'window'], 'Context ceiling (tokens)', 'number', 'Provider model limit', 'f-window')}
 		</div>
+		<div class="notes">
+			<label class="toggle">
+				<input type="checkbox" data-path="context.notes.enabled" checked={notesEnabled} aria-describedby="f-notes-help" onchange={(e) => { const on = e.currentTarget.checked; change(NOTES_PATH, (m) => setNotes(m, ed.path, on, ed.notesPath)); }} />
+				{t.notes.toggle}
+			</label>
+			<p class="help" id="f-notes-help">{t.notes.toggleHelp}</p>
+			{#if notesEnabled}
+				{@render field(NOTES_PATH, t.notes.folder, 'text', (void ed.rev, ed.notesPath ?? defaultNotesPath(ed.m, ed.path)), 'f-notes-path')}
+				{#if ed.notesSharedWith.length}<div class="banner info" role="status"><Icon name="warn" /><span>{t.notes.shared(ed.notesSharedWith.map((a) => a.name).join(', '))}</span></div>{/if}
+			{:else if errors[key(NOTES_PATH)]}<span class="field-error" role="alert">{errors[key(NOTES_PATH)]}</span>{/if}
+		</div>
 	</section>
 
 	<section class="pane" data-section="output" aria-label="Output" hidden={section !== 'output'}>
@@ -829,6 +848,8 @@
 	.empty { color: var(--mu); font-size: 14px; }
 	.add { align-self: flex-start; }
 	.headers { display: grid; gap: 8px; }
+	.notes { display: grid; gap: 12px; justify-items: start; }
+	.notes > :global(.field), .notes > .banner { width: 100%; }
 	.entry > .seg { justify-self: start; }
 	.connect { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 	.client-form { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
