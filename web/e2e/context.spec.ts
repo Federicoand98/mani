@@ -47,6 +47,7 @@ test('unknown limits block first send, configure, then send and restore the mete
 	await expect(page.getByTestId('context-meter')).toContainText('Limits known');
 	await page.getByLabel('Write a message…').press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden(); // the estimate settles when the turn ends
 	await expect(page.getByTestId('context-meter').locator('summary')).toContainText(/~[\d,]+ \/ 896/);
 	const meter = await page.getByTestId('context-meter').locator('summary').textContent();
 	await page.reload();
@@ -61,6 +62,7 @@ test('context meter persists independently of turn usage and excludes unsent dra
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden(); // the estimate settles when the turn ends
 	const meter = page.getByTestId('context-meter');
 	await expect(meter.locator('summary')).toContainText(/~[\d,]+ \/ 4,096/);
 	const before = await meter.locator('summary').textContent();
