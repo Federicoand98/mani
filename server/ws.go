@@ -158,7 +158,7 @@ func (conn *conn) forwardPermission(ctx context.Context, ev app.Event) {
 	})
 
 	conn.send(ctx, wire.ServerMsg{Type: "permission_request", Payload: wire.PermissionRequest{
-		RequestID: reqID, ToolName: p.ToolName, RiskLevel: p.RiskLevel,
+		RequestID: reqID, Agent: p.Agent, Caller: p.Caller, ToolName: p.ToolName, RiskLevel: p.RiskLevel,
 		Input: p.Input, Preview: p.Preview,
 	}})
 }

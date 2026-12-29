@@ -317,10 +317,11 @@ func printRun(w io.Writer, rec journal.RunRecord, asJSON bool) error {
 	}
 
 	for _, ev := range rec.Events {
-		fmt.Fprintf(w, "%s  %s%-14s %s\n",
+		fmt.Fprintf(w, "%s  %s%-14s %s%s\n",
 			ev.At.Local().Format("15:04:05.0"),
 			indent(ev.Depth),
 			ev.Kind,
+			who(ev),
 			describe(ev))
 	}
 
@@ -352,6 +353,21 @@ func indent(depth int) string {
 		return ""
 	}
 	return strings.Repeat("   ", depth-1) + "|- "
+}
+
+// who names the subagent an event is of; nothing for the agent of the run,
+// which the header names, and in journals written before events said it.
+func who(ev journal.RunEvent) string {
+	agent, caller := str(ev.Data, journal.DataAgent), str(ev.Data, journal.DataCaller)
+	switch {
+	case ev.Depth == 0:
+		return ""
+	case agent != "":
+		return "[" + agent + "] "
+	case caller != "":
+		return "[subagent of " + caller + "] "
+	}
+	return ""
 }
 
 func describe(ev journal.RunEvent) string {

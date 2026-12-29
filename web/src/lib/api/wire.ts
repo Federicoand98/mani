@@ -67,6 +67,8 @@ export interface Context {
 }
 export interface PermissionRequest {
   request_id: string;
+  agent?: string; // who wants to use the tool; "" for a subagent without a name
+  caller?: string; // who delegated to it; "" when it is the agent of the run
   tool_name: string;
   risk_level: string;
   input: { [key: string]: any};

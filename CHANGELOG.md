@@ -24,6 +24,13 @@ library.
   not have. An agent already running in the chain cannot be called again, and the strictest
   `limits.subagent_depth` wins. For library users, `app.WithAgents` gives `app.Build` a source of
   agents to offer beyond those in the manifest.
+- **Requests and journals say who acts.** When a subagent uses a tool, the permission request names it
+  and the agent that delegated to it: in the console, in the `agent` and `caller` fields of
+  `permission_request`, and in a parked approval. Its journal events carry the same two names, and
+  `mani runs show` prints them; older journals read as before. "Always" and "for this conversation"
+  now cover a tool for one agent, not for every agent with a tool of that name, and hold for its next
+  delegations too, until its manifest gives that name to
+  another command or server, or changes the workspace.
 - **Hosted MCP servers.** A `capabilities.mcp` entry with `url` speaks Streamable HTTP, falling
   back to HTTP+SSE when the server answers 400, 404 or 405; the log (`--verbose`) says which transport was used.
   `headers:` sends a map of headers (values may use `${VAR}`) to the server's host only; `tools:`

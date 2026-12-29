@@ -58,7 +58,8 @@ type chats struct {
 	agent func(ctx context.Context, rel string) (*app.Runtime, func(), error)
 
 	// allowed holds "Allow for this conversation" answers, per conversation and
-	// tool. It lives as long as mani web: the manifest never changes (M3-8).
+	// scope: one tool of one agent (M8.5-12). It lives as long as mani web: the
+	// answer never changes the manifest (M3-8), and an edit that redefines the tool ends it.
 	allowed map[string]map[string]bool
 
 	// drafts are trial conversations with an agent not saved yet (M4-4).
@@ -78,7 +79,6 @@ type turn struct {
 }
 
 type ask struct {
-	tool  string
 	req   app.PermissionRequestPayload
 	msg   wire.ServerMsg
 	timer *time.Timer
@@ -572,11 +572,11 @@ func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int) (*
 }
 
 // ask handles a permission request: answered at once when the tool was allowed
-// for this conversation, otherwise shown to every tab of it until someone
+// to this agent for this conversation, otherwise shown to every tab of it until someone
 // answers or it times out.
 func (c *chats) ask(conv string, t *turn, p app.PermissionRequestPayload) {
 	c.mu.Lock()
-	ok := c.allowed[conv][p.ToolName]
+	ok := c.allowed[conv][p.Scope]
 	c.mu.Unlock()
 	if ok {
 		go func() { p.Respond <- app.AllowRemembered }()
@@ -584,9 +584,9 @@ func (c *chats) ask(conv string, t *turn, p app.PermissionRequestPayload) {
 	}
 	reqID := RandomToken()[:16]
 	msg := wire.ServerMsg{Type: "permission_request", Payload: wire.PermissionRequest{
-		RequestID: reqID, ToolName: p.ToolName, RiskLevel: p.RiskLevel, Input: p.Input, Preview: p.Preview,
+		RequestID: reqID, Agent: p.Agent, Caller: p.Caller, ToolName: p.ToolName, RiskLevel: p.RiskLevel, Input: p.Input, Preview: p.Preview,
 	}}
-	a := &ask{tool: p.ToolName, req: p, msg: msg}
+	a := &ask{req: p, msg: msg}
 	t.mu.Lock()
 	t.pending[reqID] = a
 	t.mu.Unlock()
@@ -623,7 +623,7 @@ func (c *chats) decide(conv, reqID, decision string) {
 		if c.allowed[conv] == nil {
 			c.allowed[conv] = map[string]bool{}
 		}
-		c.allowed[conv][a.tool] = true
+		c.allowed[conv][a.req.Scope] = true
 		c.mu.Unlock()
 	case "expired":
 		d, origin = app.DenyExpired, journal.OriginTimeout

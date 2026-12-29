@@ -168,3 +168,17 @@ func TestShutdown_DeniesEverythingPending(t *testing.T) {
 		t.Errorf("%d requests still pending after shutdown", left)
 	}
 }
+
+func TestForwardPermission_SaysWhoActsAndWhoCalledIt(t *testing.T) {
+	for _, want := range []struct{ agent, caller string }{{"helper", "lead"}, {"lead", ""}, {"", "lead"}} {
+		cn := newTestConn()
+		cn.forwardPermission(t.Context(), app.Event{Type: app.EventPermissionRequest, Payload: app.PermissionRequestPayload{
+			ToolName: "bash", Agent: want.agent, Caller: want.caller, Respond: make(chan app.Decision, 1),
+		}})
+		cn.shutdown()
+		dto, ok := (<-cn.outbound).Payload.(wire.PermissionRequest)
+		if !ok || dto.Agent != want.agent || dto.Caller != want.caller {
+			t.Errorf("request = %+v, want agent %q and caller %q", dto, want.agent, want.caller)
+		}
+	}
+}

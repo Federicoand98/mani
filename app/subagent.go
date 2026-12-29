@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,34 @@ func depthFrom(ctx context.Context) int {
 
 func withDepth(ctx context.Context, d int) context.Context {
 	return context.WithValue(ctx, depthKey{}, d)
+}
+
+// activeAgent is the agent that acts, in the context of a run and of each delegation.
+type activeAgent struct {
+	id     string // tells agents apart: the manifest's file, plus the name of a subagent written in it
+	name   string // "" for a subagent without a name
+	caller string // the name of who delegated to it, "" for the agent of the run
+}
+
+type activeKey struct{}
+
+func activeFrom(ctx context.Context) activeAgent {
+	a, _ := ctx.Value(activeKey{}).(activeAgent)
+	return a
+}
+
+func withActive(ctx context.Context, a activeAgent) context.Context {
+	return context.WithValue(ctx, activeKey{}, a)
+}
+
+// calls returns who acts when a delegates to an agent. Without a name of its own
+// a stays out of sight: the caller is the nearest agent that has one.
+func (a activeAgent) calls(id, name string) activeAgent {
+	caller := a.name
+	if caller == "" {
+		caller = a.caller
+	}
+	return activeAgent{id: id, name: name, caller: caller}
 }
 
 func RegisterSubagents(rt *Runtime, maxDepth int) {
@@ -178,6 +207,7 @@ func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task 
 	depth := depthFrom(ctx) + 1
 	mem := core.NewInMemory()
 	runCtx = withDepth(runCtx, depth)
+	runCtx = withActive(runCtx, activeFrom(ctx).calls(path, cmp.Or(spec.Identity.Name, sa.Name)))
 	runCtx = context.WithValue(runCtx, chainKey{}, chain{
 		paths: append(slices.Clone(c.paths), path),
 		limit: min(c.limit, depth+subagentDepth(spec.Limits.SubagentDepth)),
@@ -258,7 +288,10 @@ func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec,
 
 		var child *core.Agent
 		var prompt, model string
+		who := activeFrom(ctx)
 		if name == "" || len(specs) == 0 {
+			// no name and the caller's tools: what the caller may do, it may do
+			who = who.calls(who.id, "")
 			child, model = rt.spawnChild(), rt.ModelName()
 			prompt, _ = input["instructions"].(string)
 		} else {
@@ -273,6 +306,8 @@ func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec,
 			if err != nil {
 				return "", fmt.Errorf("delegate: %w", err)
 			}
+			file, _, _ := strings.Cut(who.id, "\x00") // the same agent, whichever subagent of the file calls it
+			who = who.calls(file+"\x00"+name, name)
 			child, prompt, model = a, spec.Prompt, spec.Model
 		}
 
@@ -284,7 +319,7 @@ func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec,
 			})
 		}
 
-		childCtx := withDepth(ctx, depth+1)
+		childCtx := withActive(withDepth(ctx, depth+1), who)
 		childCtx = scopedChildContext(childCtx, mem, model)
 
 		res, err := child.Run(childCtx, mem, task, nil)

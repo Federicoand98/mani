@@ -356,9 +356,14 @@ func (d *Daemon) execute(ctx context.Context, t scheduler.Task, worker int) {
 			case d.policy == PolicyAllow:
 				p.Respond <- AllowOnce
 			case d.approvals != nil:
+				acting := p.Agent
+				if p.depth == 0 {
+					acting = "" // Agent says it
+				}
 				// parked here, not in the goroutine, so Withdraw below sees it
 				pk, err := d.approvals.park(Approval{
 					Agent: d.rt.agentInfo.Name, Manifest: d.rt.agentInfo.Manifest, RunID: p.RunID, Task: t,
+					Acting: acting, Caller: p.Caller, Depth: p.depth,
 					Tool: p.ToolName, Risk: p.RiskLevel, Preview: p.Preview,
 				}, d.approvalWait)
 				if err != nil {

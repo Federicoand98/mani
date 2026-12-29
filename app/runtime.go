@@ -52,6 +52,7 @@ type Runtime struct {
 	toolDef         map[string]any    // tool name -> what defines it: see sameTool
 	subagents       map[string]manifest.SubagentSpec
 	listed          []string    // files of the agents the manifest itself lists in subagents
+	workspace       string      // where the tools work
 	path            string      // of the manifest, "" when it has no file: see chain
 	agents          AgentSource // loads the manifests delegate calls
 	// build is Build: naming it in a tool constructor is an initialization cycle.
@@ -151,17 +152,14 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 
 func (r *Runtime) UsePermissionManager() *Runtime {
 	r.permission = NewPermissionManager()
-	r.addAsker(asker{r.permission, func(*Runtime, string) bool { return true }})
 	r.permission.record = r.recordPermission
+	r.addAsker(func(*Runtime, string) bool { return true })
 	return r
 }
 
-// asker is an agent that may want a permission request before a call.
-type asker struct {
-	mgr *PermissionManager
-	// wants is told who acts: the agent of the run, or one called below it.
-	wants func(acting *Runtime, toolName string) bool
-}
+// asker reports whether an agent wants a permission request before a call. It is
+// told who acts: the agent of the run, or one called below it.
+type asker func(acting *Runtime, toolName string) bool
 
 // addAsker makes a one of those asked about every call. However many of them want
 // a request, one hook makes a single one.
@@ -171,13 +169,10 @@ func (r *Runtime) addAsker(a asker) {
 		return // the hook is there
 	}
 	hook := func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
-		var ms []*PermissionManager
-		for _, a := range r.askers {
-			if a.wants(r, toolName) {
-				ms = append(ms, a.mgr)
-			}
+		if !slices.ContainsFunc(r.askers, func(wants asker) bool { return wants(r, toolName) }) {
+			return nil
 		}
-		return checkAll(ctx, ms, toolName, level, input)
+		return r.permission.checkTool(ctx, toolName, []any{r.workspace, r.toolDef[toolName]}, level, input)
 	}
 	r.govern(phaseAsk, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 }
@@ -235,16 +230,16 @@ type governor struct {
 // chain. The network policies of the callers are left out: Build gave them to r
 // already, since only r knows the host of its MCP servers. Their askers join r's,
 // and unless the caller's manifest lists r, which authorizes it, a tool the caller
-// does not have needs a request.
+// does not have needs a request. The chain has one PermissionManager, that of the
+// agent of the run, so an AllowAlways outlives r.
 func (r *Runtime) adoptGovernance(listed bool) {
 	caller := r.caller // acting may be further down than r: r's askers go to the agents it calls
+	r.permission = caller.permission
 	askers := slices.Clone(caller.askers)
 	if !listed {
-		// r's manager and not the caller's, which may remember another tool with
-		// the same name.
-		askers = append(askers, asker{r.permission, func(acting *Runtime, name string) bool {
+		askers = append(askers, func(acting *Runtime, name string) bool {
 			return !sameTool(caller, acting, name)
-		}})
+		})
 	}
 	r.askers = append(askers, r.askers...)
 
@@ -504,6 +499,7 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 	runID := newRunID()
 	runCtx = core.WithTokenLimits(runCtx, core.TokenLimits{OutputTokens: r.outputLimit()})
 	runCtx = context.WithValue(runCtx, runIDKey{}, runID)
+	runCtx = withActive(runCtx, activeAgent{id: r.path, name: r.agentInfo.Name})
 	runCtx = context.WithValue(runCtx, budgetKey{r}, &budgetState{})
 	source := sourceFrom(ctx)
 

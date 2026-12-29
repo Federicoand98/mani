@@ -1,6 +1,9 @@
 package journal_test
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Federicoand98/mani/journal"
@@ -50,5 +53,31 @@ func TestMulti_GetFallsBackToDisk(t *testing.T) {
 	}
 	if _, err := journal.NewMulti(journal.NewInMemory(10), disk).Get("missing"); err == nil {
 		t.Error("an unknown run has no error")
+	}
+}
+
+// A file written before events said who acts: a subagent's have only a depth.
+func TestJSONL_ReadsEventsWithoutWhoActs(t *testing.T) {
+	dir := t.TempDir()
+	const old = `{"run_id":"old","seq":0,"at":"2026-01-02T03:04:05Z","depth":0,"kind":"run_start","data":{"source":"cli","agent":"monitor"}}
+{"run_id":"old","seq":1,"at":"2026-01-02T03:04:06Z","depth":1,"kind":"tool_result","data":{"tool":"read","is_error":true}}
+{"run_id":"old","seq":2,"at":"2026-01-02T03:04:07Z","depth":0,"kind":"run_end","data":{"status":"ok"}}
+`
+	if err := os.WriteFile(filepath.Join(dir, "old.jsonl"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	j, err := journal.NewJSONL(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := j.Get("old")
+	if err != nil || len(rec.Events) != 3 {
+		t.Fatalf("Get = %+v, %v, want three events", rec, err)
+	}
+	if rec.Agent.Name != "monitor" || rec.Status != "ok" || rec.Summary.ToolCalls != 1 || rec.Summary.Errors != 1 {
+		t.Errorf("run = %+v", rec.Meta())
+	}
+	if ev := rec.Events[1]; ev.Depth != 1 || !maps.Equal(ev.Data, map[string]any{"tool": "read", "is_error": true}) {
+		t.Errorf("event of the subagent = %+v, want it as written", ev)
 	}
 }

@@ -56,28 +56,21 @@ func clip(s string, n int) string {
 // except tool results: see attachJournalResults.
 func attachJournalHooks(h *core.HookManager, j journal.Journal) {
 	h.OnPreLLMCall(func(ctx context.Context, plp *core.PreLLMCallPayload) error {
-		appendSafe(j, journal.RunEvent{
-			RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvLLMCall, Data: map[string]any{"messages": len(plp.Messages), "tools": len(plp.Tools)},
-		})
+		appendSafe(j, newEvent(ctx, journal.EvLLMCall, map[string]any{"messages": len(plp.Messages), "tools": len(plp.Tools)}))
 		return nil
 	})
 
 	h.OnPostLLMCall(func(ctx context.Context, plp *core.PostLLMCallPayload) error {
-		appendSafe(j, journal.RunEvent{
-			RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvLLMReponse,
-			Data: map[string]any{
-				"stop_reason": string(plp.Response.StopReason),
-				"in_tokens":   plp.Response.Usage.InputTokens,
-				"out_tokens":  plp.Response.Usage.OutputTokens,
-			},
-		})
+		appendSafe(j, newEvent(ctx, journal.EvLLMReponse, map[string]any{
+			"stop_reason": string(plp.Response.StopReason),
+			"in_tokens":   plp.Response.Usage.InputTokens,
+			"out_tokens":  plp.Response.Usage.OutputTokens,
+		}))
 		return nil
 	})
 
 	h.OnPreToolUse(func(ctx context.Context, ptup *core.PreToolUsePayload) error {
-		appendSafe(j, journal.RunEvent{
-			RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvToolCall, Data: map[string]any{"tool": ptup.ToolName, "input": ptup.Input},
-		})
+		appendSafe(j, newEvent(ctx, journal.EvToolCall, map[string]any{"tool": ptup.ToolName, "input": ptup.Input}))
 		return nil
 	})
 
@@ -88,13 +81,32 @@ func attachJournalHooks(h *core.HookManager, j journal.Journal) {
 // the preview must never show what the model was not shown.
 func attachJournalResults(h *core.HookManager, j journal.Journal) {
 	h.OnPostToolUse(func(ctx context.Context, ptup *core.PostToolUsePayload) error {
-		appendSafe(j, journal.RunEvent{
-			RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvToolResult,
-			Data: map[string]any{"tool": ptup.ToolName, "is_error": ptup.IsError, "result_len": len(ptup.Result),
-				"preview": clip(ptup.Result, maxJournalPreview)},
-		})
+		appendSafe(j, newEvent(ctx, journal.EvToolResult, map[string]any{"tool": ptup.ToolName, "is_error": ptup.IsError, "result_len": len(ptup.Result),
+			"preview": clip(ptup.Result, maxJournalPreview)}))
 		return nil
 	})
+}
+
+// newEvent is an event of the run in ctx, now. Below the agent of the run it
+// says who acts.
+func newEvent(ctx context.Context, kind journal.EventKind, data map[string]any) journal.RunEvent {
+	depth := depthFrom(ctx)
+	if depth > 0 {
+		who := activeFrom(ctx)
+		data = withWho(data, who.name, who.caller)
+	}
+	return journal.RunEvent{RunID: runIDFrom(ctx), Depth: depth, At: time.Now(), Kind: kind, Data: data}
+}
+
+// withWho adds to data who acts and who delegated to it, the names there are.
+func withWho(data map[string]any, agent, caller string) map[string]any {
+	if agent != "" {
+		data[journal.DataAgent] = agent
+	}
+	if caller != "" {
+		data[journal.DataCaller] = caller
+	}
+	return data
 }
 
 // appendSafe: best effort append to the journal, logs warnings on failure.
@@ -116,10 +128,7 @@ func (r *Runtime) recordGovernance(ctx context.Context, action, tool, label stri
 	if label != "" {
 		data["label"] = label
 	}
-	appendSafe(r.journal, journal.RunEvent{
-		RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(),
-		Kind: journal.EvGuardrail, Data: data,
-	})
+	appendSafe(r.journal, newEvent(ctx, journal.EvGuardrail, data))
 }
 
 // RegisterJournal attaches the journal to the runtime and registers the journal
@@ -140,10 +149,7 @@ func (r *Runtime) recordPermission(ctx context.Context, tool, decision, origin s
 	if origin != "" {
 		data["origin"] = origin
 	}
-	appendSafe(r.journal, journal.RunEvent{
-		RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(), Kind: journal.EvPermission,
-		Data: data,
-	})
+	appendSafe(r.journal, newEvent(ctx, journal.EvPermission, data))
 }
 
 func newPersistentJournal(spec manifest.JournalSpec) (journal.Journal, error) {

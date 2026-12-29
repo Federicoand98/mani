@@ -41,6 +41,16 @@ describe('reduce', () => {
 		expect(t.segments[0]).toMatchObject({ kind: 'ask', state: 'allow_conversation', tool: 'bash' });
 	});
 
+	it.each([
+		[{ agent: 'helper', caller: 'lead' }, { agent: 'helper', caller: 'lead' }],
+		[{ agent: 'lead' }, { agent: 'lead', caller: '' }],
+		[{ caller: 'lead' }, { agent: '', caller: 'lead' }],
+		[{}, { agent: '', caller: '' }]
+	])('keeps who asks and who called it: %o', (sent, want) => {
+		const t = run(start(0), ['permission_request', { request_id: 'r1', tool_name: 'bash', ...sent }]);
+		expect(openAsks(t)[0]).toMatchObject(want);
+	});
+
 	it('times the reasoning until the first token', () => {
 		const t = run(start(1000), ['thinking', { text: 'hmm' }, 1100], ['thinking', { text: '…' }, 1500], ['token', { text: 'ok' }, 4000]);
 		expect(t.thinking).toBe('hmm…');

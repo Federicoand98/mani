@@ -24,13 +24,18 @@ type Approval struct {
 	Agent string `json:"agent"`
 	// Manifest is the file of the agent, which tells apart two agents with
 	// the same name; empty when the daemon has no file (Recover uses Agent).
-	Manifest string         `json:"manifest,omitempty"`
-	RunID    string         `json:"run_id"`
-	Task     scheduler.Task `json:"task"`
-	Tool     string         `json:"tool"`
-	Risk     string         `json:"risk"`
-	Preview  string         `json:"preview"`
-	Expires  time.Time      `json:"expires"`
+	Manifest string `json:"manifest,omitempty"`
+	RunID    string `json:"run_id"`
+	// Acting is who wants to use the tool and Caller who delegated to it, Depth
+	// levels below Agent. All are empty when it is Agent itself.
+	Acting  string         `json:"acting,omitempty"`
+	Caller  string         `json:"caller,omitempty"`
+	Depth   int            `json:"depth,omitempty"`
+	Task    scheduler.Task `json:"task"`
+	Tool    string         `json:"tool"`
+	Risk    string         `json:"risk"`
+	Preview string         `json:"preview"`
+	Expires time.Time      `json:"expires"`
 }
 
 // ErrNotPending: the request is unknown, already decided or expired.
@@ -218,8 +223,9 @@ func (a *Approvals) Recover(agent string, j journal.Journal, q scheduler.Queue) 
 		const reason = "approval expired: mani stopped while waiting"
 		if j != nil {
 			appendSafe(j, journal.RunEvent{
-				RunID: req.RunID, At: time.Now(), Kind: journal.EvPermission,
-				Data: map[string]any{"tool": req.Tool, "decision": journal.DecisionExpired, "origin": journal.OriginRestart},
+				RunID: req.RunID, Depth: req.Depth, At: time.Now(), Kind: journal.EvPermission,
+				Data: withWho(map[string]any{"tool": req.Tool, "decision": journal.DecisionExpired, "origin": journal.OriginRestart},
+					req.Acting, req.Caller),
 			})
 			if rec, err := j.Get(req.RunID); err == nil && rec.Status == "running" {
 				_ = j.Finish(req.RunID, journal.RunOutcome{Status: "error", Error: reason})

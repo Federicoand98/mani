@@ -87,6 +87,14 @@ type RunEvent struct {
 	Data  map[string]any `json:"data,omitempty"`
 }
 
+// Who acts, in the Data of every event with a Depth above 0: the subagent and
+// who delegated to it. A subagent without a name has only DataCaller. Both are
+// absent when the agent of the run acts, and in runs recorded before they existed.
+const (
+	DataAgent  = "agent"
+	DataCaller = "caller"
+)
+
 // The answers an "ask" can get, as EvPermission records them.
 const (
 	DecisionAllowed       = "allowed"        // a person allowed this call

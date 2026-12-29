@@ -21,7 +21,12 @@
 	<div class="ask" role="alert">
 		<div class="q">
 			<Icon name="lock" size={16} />
-			<span><b>{agent}</b> asks to use <code>{ask.tool}</code></span>
+			<span>
+				{#if ask.agent && ask.caller}<b>{ask.agent}</b>, called by <b>{ask.caller}</b>,
+				{:else if ask.caller}A subagent of <b>{ask.caller}</b>
+				{:else}<b>{ask.agent || agent}</b>{/if}
+				asks to use <code>{ask.tool}</code>
+			</span>
 			<span class="badge {RISK_CLASS[risk]}">{RISK_LABEL[risk]}</span>
 		</div>
 		<pre>{shown}</pre>
@@ -30,7 +35,7 @@
 			<button class="btn secondary small" onclick={() => onanswer('allow_conversation')}>Allow for this conversation</button>
 			<button class="btn primary small" onclick={() => onanswer('allow_once')}>Allow once</button>
 		</div>
-		<span class="cap">The permissions of this agent say "Ask" for {ask.tool}. Unanswered, the request is denied after 10 minutes. The manifest does not change.</span>
+		<span class="cap">{ask.caller ? `Delegated work needs your approval to use ${ask.tool} here.` : `The permissions of this agent say "Ask" for ${ask.tool}.`} Unanswered, the request is denied after 10 minutes. The manifest does not change.</span>
 	</div>
 {:else}
 	<div class="done cap"><Icon name="lock" size={14} />{ask.tool}: {outcome[ask.state] ?? ask.state}</div>

@@ -18,7 +18,7 @@ the journal are all consumers of the same stream.
 | `EventToken` | text | each piece of the streamed answer |
 | `EventToolCall` | name, input | before a tool runs |
 | `EventToolResult` | name, result, is_error | after it returns |
-| `EventPermissionRequest` | tool name, risk level, input, preview, reply channel | a gated call is waiting |
+| `EventPermissionRequest` | agent, its caller, tool name, risk level, input, preview, reply channel | a gated call is waiting |
 | `EventUsage` | input and output tokens | after a model call |
 | `EventDone` | run id, result, text | the run finished |
 | `EventError` | run id, error | the run failed |

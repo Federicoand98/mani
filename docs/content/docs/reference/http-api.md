@@ -132,7 +132,7 @@ are JSON, one per frame.
 | `tool_call` | `{ name, input }` | a tool is about to run |
 | `tool_result` | `{ name, result, is_error }` | how it went |
 | `usage` | `{ input, output }` | tokens consumed |
-| `permission_request` | `{ request_id, tool_name, risk_level, input, preview }` | approval needed |
+| `permission_request` | `{ request_id, agent, caller, tool_name, risk_level, input, preview }` | approval needed |
 | `structured` | the schema object | the structured result, when a schema is declared |
 | `done` | — | the turn finished |
 | `error` | `{ message }` | the turn failed |
@@ -157,6 +157,10 @@ reply with the same id unblocks the tool.
     "request_id": "9f8e7d", "tool_name": "bash", "risk_level": "execute",
     "input": { "cmd": "ls -la" }, "preview": "ls -la" } }
 ```
+
+`agent` is who wants to use the tool. When a subagent does, `caller` is who delegated to it; a
+subagent without a name has only `caller`. An empty field is left out. `allow_always` covers that
+tool for that agent only, for the rest of the session, until the manifest gives that name to another command or server, or changes the workspace.
 
 Three safety nets, all fail-closed:
 

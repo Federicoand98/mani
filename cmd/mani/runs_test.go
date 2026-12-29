@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -630,6 +631,45 @@ func TestPrintRun_TellsAgentTaskDecisionsAndAnswer(t *testing.T) {
 		"bash       unattended", "answer root is full", "error  max_tool_calls reached"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, b.String())
+		}
+	}
+}
+
+// A line of a subagent says which one acts; the lines of the agent of the run
+// and those recorded without a name stay as they were.
+func TestPrintRun_NamesTheSubagentThatActs(t *testing.T) {
+	kinds := []journal.EventKind{journal.EvLLMCall, journal.EvLLMReponse, journal.EvToolCall, journal.EvToolResult, journal.EvGuardrail, journal.EvPermission}
+	print := func(depth int, who map[string]any) []string {
+		rec := journal.RunRecord{ID: "abc", Status: "ok", StartedAt: testStart, EndedAt: testStart}
+		for _, kind := range kinds {
+			data := map[string]any{"tool": "read"}
+			for k, v := range who {
+				data[k] = v
+			}
+			rec.Events = append(rec.Events, ev(kind, depth, testStart, data))
+		}
+		var b bytes.Buffer
+		if err := printRun(&b, rec, false); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
+		return lines[len(lines)-len(kinds):]
+	}
+
+	for depth := 1; depth <= 2; depth++ {
+		for i, line := range print(depth, map[string]any{journal.DataAgent: "reviewer", journal.DataCaller: "lead"}) {
+			if !strings.Contains(line, indent(depth)) || !strings.Contains(line, "reviewer") {
+				t.Errorf("%s at depth %d = %q, want it indented and naming reviewer", kinds[i], depth, line)
+			}
+		}
+	}
+	clock := testStart.Local().Format("15:04:05.0")
+	for depth := range 2 {
+		for i, line := range print(depth, nil) {
+			want := fmt.Sprintf("%s  %s%-14s %s", clock, indent(depth), kinds[i], describe(ev(kinds[i], depth, testStart, map[string]any{"tool": "read"})))
+			if line != want {
+				t.Errorf("%s at depth %d without a name = %q, want %q", kinds[i], depth, line, want)
+			}
 		}
 	}
 }

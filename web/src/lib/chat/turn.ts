@@ -7,6 +7,8 @@ import type { ServerMsg } from '../api/wire.ts';
 export type Ask = {
 	kind: 'ask';
 	id: string;
+	agent: string; // who wants to use the tool; '' for a subagent without a name
+	caller: string; // who delegated to it; '' when it is the agent of the run
 	tool: string;
 	risk: string;
 	preview: string;
@@ -94,6 +96,8 @@ export function reduce(t: Turn, m: ServerMsg, now: number): Turn {
 			const ask: Ask = {
 				kind: 'ask',
 				id: String(p.request_id ?? ''),
+				agent: String(p.agent ?? ''),
+				caller: String(p.caller ?? ''),
 				tool: String(p.tool_name ?? ''),
 				risk: String(p.risk_level ?? ''),
 				preview: String(p.preview ?? ''),

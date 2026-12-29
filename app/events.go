@@ -41,12 +41,21 @@ type ErrorPayload struct {
 }
 
 type PermissionRequestPayload struct {
-	RunID     string
+	RunID string
+	// Agent is who wants to use the tool and Caller who delegated to it: ""
+	// when it is the agent of the run. A subagent without a name has only a Caller.
+	Agent  string
+	Caller string
+	// Scope is what a remembered answer covers: this tool, with the definition and
+	// the workspace it has now, for this agent. A client that remembers one keeps it for Scope, since two
+	// agents may share a name and a manifest may change between delegations.
+	Scope     string
 	ToolName  string
 	RiskLevel string
 	Input     map[string]any
 	Respond   chan Decision
 	Preview   string
+	depth     int
 	origin    *string // set by Decide, read after Respond delivers
 }
 

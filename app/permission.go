@@ -2,8 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/Federicoand98/mani/core"
@@ -22,10 +23,17 @@ func permissionEmitFrom(ctx context.Context) func(PermissionRequestPayload) {
 }
 
 type PermissionManager struct {
-	alwaysAllowed map[string]bool // sessione, non persistente
+	alwaysAllowed map[string]bool // by scope: sessione, non persistente
 	mu            sync.Mutex      // per subagents
 	// record, when set, is told every answer: the journal keeps it.
 	record func(ctx context.Context, tool, decision, origin string)
+}
+
+// scopeOf names what an AllowAlways covers, as PermissionRequestPayload.Scope.
+// It is a hash: def may hold secrets.
+func scopeOf(agentID, tool string, def any) string {
+	b, _ := json.Marshal([]any{agentID, tool, def})
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 type Decision int
@@ -77,26 +85,23 @@ func NewPermissionManager() *PermissionManager {
 	}
 }
 
-func (m *PermissionManager) remembers(toolName string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.alwaysAllowed[toolName]
-}
-
 func (m *PermissionManager) check(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
-	return checkAll(ctx, []*PermissionManager{m}, toolName, level, input)
+	return m.checkTool(ctx, toolName, nil, level, input)
 }
 
-// checkAll makes one request for all of ms, the managers that want one for this
-// call, the acting agent's last. It is skipped only when every one of them was
-// told AllowAlways, and a new AllowAlways holds for them all.
-func checkAll(ctx context.Context, ms []*PermissionManager, toolName string, level core.RiskLevel, input map[string]any) error {
-	if level == core.RiskNone || len(ms) == 0 {
+// checkTool is check for a tool with the definition def: what an AllowAlways is
+// tied to besides the agent and the name.
+func (m *PermissionManager) checkTool(ctx context.Context, toolName string, def any, level core.RiskLevel, input map[string]any) error {
+	if level == core.RiskNone {
 		return nil
 	}
 
-	m := ms[len(ms)-1] // records the Decision
-	if !slices.ContainsFunc(ms, func(m *PermissionManager) bool { return !m.remembers(toolName) }) {
+	who := activeFrom(ctx)
+	scope := scopeOf(who.id, toolName, def)
+	m.mu.Lock()
+	remembered := m.alwaysAllowed[scope]
+	m.mu.Unlock()
+	if remembered {
 		m.note(ctx, toolName, AllowRemembered, "")
 		return nil
 	}
@@ -110,11 +115,15 @@ func checkAll(ctx context.Context, ms []*PermissionManager, toolName string, lev
 	var origin string
 	emit(PermissionRequestPayload{
 		RunID:     runIDFrom(ctx),
+		Agent:     who.name,
+		Caller:    who.caller,
+		Scope:     scope,
 		ToolName:  toolName,
 		RiskLevel: level.String(),
 		Input:     input,
 		Respond:   respond,
 		Preview:   renderPreview(input),
+		depth:     depthFrom(ctx),
 		origin:    &origin,
 	})
 
@@ -125,11 +134,9 @@ func checkAll(ctx context.Context, ms []*PermissionManager, toolName string, lev
 		m.note(ctx, toolName, d, origin)
 		switch d {
 		case AllowAlways:
-			for _, m := range ms {
-				m.mu.Lock()
-				m.alwaysAllowed[toolName] = true
-				m.mu.Unlock()
-			}
+			m.mu.Lock()
+			m.alwaysAllowed[scope] = true
+			m.mu.Unlock()
 			return nil
 		case AllowOnce, AllowRemembered:
 			return nil

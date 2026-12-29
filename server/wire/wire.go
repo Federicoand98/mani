@@ -69,6 +69,8 @@ type Context struct {
 
 type PermissionRequest struct {
 	RequestID string         `json:"request_id"`
+	Agent     string         `json:"agent,omitempty"`  // who wants to use the tool; "" for a subagent without a name
+	Caller    string         `json:"caller,omitempty"` // who delegated to it; "" when it is the agent of the run
 	ToolName  string         `json:"tool_name"`
 	RiskLevel string         `json:"risk_level"`
 	Input     map[string]any `json:"input"`

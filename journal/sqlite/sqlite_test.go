@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"maps"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -249,7 +250,8 @@ CREATE TABLE journal_runs (run_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL 
     out_tokens INTEGER NOT NULL DEFAULT 0, blocked INTEGER NOT NULL DEFAULT 0, masked INTEGER NOT NULL DEFAULT 0,
     errors INTEGER NOT NULL DEFAULT 0);
 INSERT INTO journal_events VALUES ('old', 0, 1000, 0, 'run_start', '{"source":"cli"}');
-INSERT INTO journal_sequences VALUES ('old', 1);
+INSERT INTO journal_events VALUES ('old', 1, 2000, 1, 'tool_call', '{"tool":"read"}');
+INSERT INTO journal_sequences VALUES ('old', 2);
 INSERT INTO journal_runs (run_id, started_at, status, source) VALUES ('old', 1000, 'running', 'cli');`
 	if _, err := db.Exec(old); err != nil {
 		t.Fatal(err)
@@ -274,5 +276,13 @@ INSERT INTO journal_runs (run_id, started_at, status, source) VALUES ('old', 100
 	}
 	if metas[1].ID != "old" || metas[1].Agent != "" || metas[1].Task != "" {
 		t.Errorf("old run = %+v", metas[1])
+	}
+	// An event of a subagent recorded before events said who acts.
+	rec, err := j.Get("old")
+	if err != nil || len(rec.Events) != 2 {
+		t.Fatalf("Get(old) = %+v, err=%v", rec, err)
+	}
+	if ev := rec.Events[1]; ev.Depth != 1 || !maps.Equal(ev.Data, map[string]any{"tool": "read"}) {
+		t.Errorf("event of the subagent = %+v, want it as written", ev)
 	}
 }

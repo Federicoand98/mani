@@ -7,6 +7,8 @@ package journaltest
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +16,7 @@ import (
 	"github.com/Federicoand98/mani/journal"
 )
 
-// Run checks j against the contract. j must be empty; Run writes two runs to it.
+// Run checks j against the contract. j must be empty; Run writes a few runs to it.
 func Run(t *testing.T, j journal.Journal) {
 	t.Helper()
 	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -160,5 +162,42 @@ func Run(t *testing.T, j journal.Journal) {
 	}
 	if len(metas) != 2 {
 		t.Fatalf("List(before told) = %d runs, want run and plain", len(metas))
+	}
+
+	// Below the agent of the run an event says who acts and who called it. A key
+	// that was not written does not come back, not even empty.
+	actors := []struct {
+		depth int
+		data  map[string]any
+	}{
+		{0, map[string]any{"tool": "delegate"}},
+		{1, map[string]any{"tool": "read", journal.DataAgent: "helper", journal.DataCaller: "monitor"}},
+		{2, map[string]any{"tool": "read", journal.DataCaller: "helper"}},
+		{1, map[string]any{"tool": "read"}}, // as recorded before the keys existed
+	}
+	if err := j.Start(journal.RunRecord{ID: "delegated", StartedAt: told, Agent: journal.Agent{Name: "monitor"}}); err != nil {
+		t.Fatalf("Start(delegated): %v", err)
+	}
+	for _, a := range actors {
+		if err := j.Append(journal.RunEvent{RunID: "delegated", At: told, Depth: a.depth, Kind: journal.EvToolCall, Data: a.data}); err != nil {
+			t.Fatalf("Append(delegated): %v", err)
+		}
+	}
+	got, err = j.Get("delegated")
+	if err != nil {
+		t.Fatalf("Get(delegated): %v", err)
+	}
+	// Not every adapter lists the start of the run among its events.
+	calls := slices.DeleteFunc(slices.Clone(got.Events), func(ev journal.RunEvent) bool { return ev.Kind != journal.EvToolCall })
+	if len(calls) != len(actors) {
+		t.Fatalf("Get(delegated) = %+v, want %d tool calls", got.Events, len(actors))
+	}
+	if got.Agent.Name != "monitor" {
+		t.Errorf("agent of the run = %q, want monitor: a subagent is not who ran it", got.Agent.Name)
+	}
+	for i, a := range actors {
+		if ev := calls[i]; ev.Depth != a.depth || !maps.Equal(ev.Data, a.data) {
+			t.Errorf("event %d = depth %d, %v, want depth %d, %v", i, ev.Depth, ev.Data, a.depth, a.data)
+		}
 	}
 }

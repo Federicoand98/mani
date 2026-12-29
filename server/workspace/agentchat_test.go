@@ -515,3 +515,46 @@ func TestAgentChat_ACalledAgentWorksInTheFolder(t *testing.T) {
 		})
 	}
 }
+
+// M8.5-12: "Allow for this conversation" holds for one agent and one tool, in
+// one conversation, and the request says who acts and who called it.
+func TestAgentChat_AllowForTheConversationHoldsForOneAgent(t *testing.T) {
+	e := newAgentEnv(t)
+	helper := strings.Replace(agentYAML, "name: helper\n", "name: helper\n  description: d\n", 1)
+	write(t, e.dir, "agent.yaml", helper)
+	write(t, e.dir, "other/agent.yaml", helper) // the same identity.name
+	write(t, e.dir, "lead.yaml", "identity: { name: lead, description: d, provider: ollama, model: m }\n"+
+		"capabilities:\n  tools: [delegate, bash]\n  subagents:\n    - agent: agent.yaml\n    - { name: twin, agent: other/agent.yaml }\n"+
+		"policy: { tools: { bash: ask } }\n")
+	for _, conversation := range []string{"first", "second"} {
+		ws := e.mustDial(e.createWithAgent("lead.yaml").ID)
+		for _, step := range []struct {
+			input         string
+			asks          bool
+			agent, caller any // nil when the message must not have it
+		}{
+			{"delegate helper: run it", true, "helper", "lead"},
+			{"delegate helper: run it", false, nil, nil},
+			{"run it", true, "lead", nil},
+			{"run it", false, nil, nil},
+			{"delegate twin: run it", true, "helper", "lead"},
+			{"delegate twin: run it", false, nil, nil},
+		} {
+			ws.send(wire.ClientMsg{Type: "input", Input: step.input})
+			msgs := ws.collect("permission_request", "done", "error")
+			last := msgs[len(msgs)-1]
+			if asked := last.Type == "permission_request"; last.Type == "error" || asked != step.asks {
+				t.Errorf("%s conversation, %q: got %+v, want a request: %v", conversation, step.input, last, step.asks)
+			}
+			if last.Type != "permission_request" {
+				continue
+			}
+			p := payload(last)
+			if step.asks && (p["agent"] != step.agent || p["caller"] != step.caller) {
+				t.Errorf("%s conversation, %q: request of agent %v, caller %v; want %v, %v", conversation, step.input, p["agent"], p["caller"], step.agent, step.caller)
+			}
+			ws.send(wire.ClientMsg{Type: "permission_response", RequestID: p["request_id"].(string), Decision: "allow_conversation"})
+			ws.collect("done", "error")
+		}
+	}
+}

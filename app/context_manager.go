@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/Federicoand98/mani/config"
 	"github.com/Federicoand98/mani/core"
@@ -698,8 +697,8 @@ func (r *Runtime) checkAuxBudget(ctx context.Context) error {
 }
 
 func (r *Runtime) recordAuxCall(ctx context.Context, messages int) {
-	appendSafe(r.journal, journal.RunEvent{RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(),
-		Kind: journal.EvLLMCall, Data: map[string]any{"messages": messages, "tools": 0, "purpose": "compaction"}})
+	appendSafe(r.journal, newEvent(ctx, journal.EvLLMCall,
+		map[string]any{"messages": messages, "tools": 0, "purpose": "compaction"}))
 }
 
 func (r *Runtime) reportAuxUsage(ctx context.Context, st *contextRun, resp core.LLMResponse) error {
@@ -707,8 +706,8 @@ func (r *Runtime) reportAuxUsage(ctx context.Context, st *contextRun, resp core.
 	if st.emit != nil {
 		st.emit(Event{Type: EventUsage, Payload: UsagePayload{Input: u.InputTokens, Output: u.OutputTokens}})
 	}
-	appendSafe(r.journal, journal.RunEvent{RunID: runIDFrom(ctx), Depth: depthFrom(ctx), At: time.Now(),
-		Kind: journal.EvLLMReponse, Data: map[string]any{"in_tokens": u.InputTokens, "out_tokens": u.OutputTokens, "purpose": "compaction", "stop_reason": string(resp.StopReason)}})
+	appendSafe(r.journal, newEvent(ctx, journal.EvLLMReponse,
+		map[string]any{"in_tokens": u.InputTokens, "out_tokens": u.OutputTokens, "purpose": "compaction", "stop_reason": string(resp.StopReason)}))
 	return r.chargeUsage(ctx, u)
 }
 

@@ -84,7 +84,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 	if o.caller != nil {
 		rt.caller, inherited = o.caller, o.caller.networks
 	}
-	rt.path, rt.agents, rt.build = spec.Path, o.agents, Build
+	rt.path, rt.workspace, rt.agents, rt.build = spec.Path, ws, o.agents, Build
 	// i subagent vanno noti PRIMA di costruire il tool delegate (gli servono i nomi per l'enum)
 	subagents := withHostAgents(spec, o.agents.Agents())
 	rt.subagents = make(map[string]manifest.SubagentSpec, len(subagents))
@@ -386,8 +386,8 @@ func mergeConfig(base config.Config, spec manifest.Spec) config.Config {
 // subprocessDef tells two subprocess tools apart. The workspace counts: the
 // command runs there, and may be a file of it.
 type subprocessDef struct {
-	ref       manifest.ToolRef
-	workspace string
+	Ref       manifest.ToolRef // exported for scopeOf, which encodes them
+	Workspace string
 }
 
 // registerToolsPolicy installs policy.tools: allow, ask or deny per tool name.
@@ -395,10 +395,9 @@ func registerToolsPolicy(rt *Runtime, policy map[string]manifest.RiskPolicy) {
 	rt.permission = NewPermissionManager()
 	rt.permission.record = rt.recordPermission
 	rt.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(denyHook(policy, rt)) })
-	// children share the parent's manager: one AllowAlways, one journal
-	rt.addAsker(asker{rt.permission, func(_ *Runtime, toolName string) bool {
+	rt.addAsker(func(_ *Runtime, toolName string) bool {
 		return resolvePolicy(policy, toolName) == manifest.RiskPolicyAsk
-	}})
+	})
 }
 
 func denyHook(policy map[string]manifest.RiskPolicy, rt *Runtime) core.PreToolUseHook {
