@@ -26,7 +26,8 @@ import (
 // agentOllama plays a model that uses tools: "read" in the message asks for
 // read(notes.txt), "run" for bash(echo hi); after a tool result it answers
 // "tool said: <result>". "delegate NAME: TASK" delegates TASK to NAME and
-// "call TOOL JSON" calls any tool. The last request is kept in rec.last.
+// "call TOOL JSON" calls any tool; more of them, one per line, are made one after
+// the other. The last request is kept in rec.last, all of them in rec.all.
 func agentOllama(t *testing.T, rec *fakeOllama) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/tags" {
@@ -38,16 +39,17 @@ func agentOllama(t *testing.T, rec *fakeOllama) string {
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
-		rec.set(func(f *fakeOllama) { f.last = body })
+		rec.set(func(f *fakeOllama) { f.last, f.all = body, append(f.all, body) })
 		var req chatRequest
 		_ = json.Unmarshal(body, &req)
 		last := req.Messages[len(req.Messages)-1]
 		msg := map[string]any{"role": "assistant", "content": ""}
+		call, more := req.nextCall()
 		switch {
-		case last.Role == "tool":
+		case last.Role == "tool" && !more:
 			msg["content"] = "tool said: " + strings.TrimSpace(last.Content)
-		case strings.HasPrefix(last.Content, "call "):
-			name, args, _ := strings.Cut(strings.TrimPrefix(last.Content, "call "), " ")
+		case more:
+			name, args, _ := strings.Cut(call, " ")
 			msg["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": name, "arguments": json.RawMessage(args)}}}
 		case strings.HasPrefix(last.Content, "delegate "):
 			name, task, _ := strings.Cut(strings.TrimPrefix(last.Content, "delegate "), ": ")
@@ -84,6 +86,24 @@ type chatRequest struct {
 			} `json:"parameters"`
 		} `json:"function"`
 	} `json:"tools"`
+}
+
+// nextCall is the "call TOOL JSON" line of the user's last message still to make.
+func (r chatRequest) nextCall() (string, bool) {
+	done := 0
+	for _, m := range slices.Backward(r.Messages) {
+		switch m.Role {
+		case "tool":
+			done++
+		case "user":
+			lines := strings.Split(m.Content, "\n")
+			if done >= len(lines) || !strings.HasPrefix(lines[0], "call ") {
+				return "", false
+			}
+			return strings.CutPrefix(lines[done], "call ")
+		}
+	}
+	return "", false
 }
 
 func (e *chatEnv) lastRequest() (req chatRequest) {
@@ -645,7 +665,7 @@ func TestAgentChat_ACalledAgentWorksInTheFolder(t *testing.T) {
 }
 
 // M8.5-4: in chat every agent with delegate is offered the valid agents of the
-// folder but itself, and calls them by name. Of two with one identity.name the
+// folder but itself, and agent-builder, and calls them by name. Of two with one identity.name the
 // first by path keeps it, the other goes by its path.
 func TestAgentChat_DelegateOffersTheAgentsOfTheFolder(t *testing.T) {
 	e := newAgentEnv(t) // agent.yaml is helper
@@ -666,15 +686,15 @@ func TestAgentChat_DelegateOffersTheAgentsOfTheFolder(t *testing.T) {
 		}
 		return "/api/drafts/" + d.ID + "/ws"
 	}
-	all := []string{"agents/reviewer", "clerk", "clerk.yaml", "helper", "lead"}
+	all := []string{"agent-builder", "agents/reviewer", "clerk", "clerk.yaml", "helper", "lead"}
 	for _, tc := range []struct {
 		name, socket string
 		want         []string
 	}{
 		{"assistant", conversation(e.createAssistant()), all},
-		{"agent", conversation(e.createWithAgent("lead.yaml")), all[:4]},
+		{"agent", conversation(e.createWithAgent("lead.yaml")), all[:5]},
 		{"trial", trial(""), all},
-		{"trial of a saved file", trial("lead.yaml"), all[:4]},
+		{"trial of a saved file", trial("lead.yaml"), all[:5]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ws, err := e.dialPath(tc.socket, nil)
@@ -720,19 +740,19 @@ func TestAgentChat_TheAgentsOfferedFollowTheFolder(t *testing.T) {
 		change func()
 		want   []string
 	}{
-		{"start", func() {}, []string{"helper"}},
-		{"added", func() { write(t, e.dir, "late.yaml", reader("late", ".")) }, []string{"helper", "late"}},
-		{"renamed", func() { write(t, e.dir, "late.yaml", reader("later", ".")) }, []string{"helper", "later"}},
+		{"start", func() {}, []string{"agent-builder", "helper"}},
+		{"added", func() { write(t, e.dir, "late.yaml", reader("late", ".")) }, []string{"agent-builder", "helper", "late"}},
+		{"renamed", func() { write(t, e.dir, "late.yaml", reader("later", ".")) }, []string{"agent-builder", "helper", "later"}},
 		{"removed", func() {
 			if err := os.Remove(filepath.Join(e.dir, "late.yaml")); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"helper"}},
+		}, []string{"agent-builder", "helper"}},
 		{"its own manifest no longer loads", func() { // the file is the same: the chat goes on
 			if err := os.Remove(filepath.Join(e.dir, "about.txt")); err != nil {
 				t.Fatal(err)
 			}
-		}, []string{"helper"}},
+		}, []string{"agent-builder", "helper"}},
 	} {
 		step.change()
 		ws.replyTo("hello")

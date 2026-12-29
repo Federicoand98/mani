@@ -28,12 +28,16 @@ var assistantYAML []byte
 
 // includedAssistant is the manifest shipped in the binary, ready for this folder.
 func (s *Server) includedAssistant() (manifest.Spec, error) {
-	spec, ps := manifest.Check(assistantYAML, s.opt.Dir)
+	return s.included(assistantYAML, assistantAgent)
+}
+
+func (s *Server) included(text []byte, name string) (manifest.Spec, error) {
+	spec, ps := manifest.Check(text, s.opt.Dir)
 	if len(ps) > 0 {
-		return spec, fmt.Errorf("the included assistant: %s", ps[0].Message)
+		return spec, fmt.Errorf("the included %s: %s", name, ps[0].Message)
 	}
 	s.anchor(&spec)
-	spec.File = assistantAgent
+	spec.File = name
 	return spec, nil
 }
 
@@ -66,7 +70,7 @@ func (s *Server) acquireAssistant(ctx context.Context, st session.Store, provide
 		return nil, nil, err
 	}
 	spec.Identity.Prompt += s.describeFolder(agents)
-	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s, agents}))
+	rt, err := buildAgent(ctx, spec, app.WithAgents(s.agentsInChat(agents)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("the assistant cannot start: %w", err)
 	}
@@ -76,8 +80,13 @@ func (s *Server) acquireAssistant(ctx context.Context, st session.Store, provide
 
 // acquireMentioned returns the Runtime of the agent at rel, called by the user for
 // one message (M8.5-14), and the name it goes by. Nobody delegates to it, so only
-// its own permissions hold. provider and model are those of the conversation.
-func (s *Server) acquireMentioned(ctx context.Context, st session.Store, rel, provider, model string) (*app.Runtime, func(), string, error) {
+// its own permissions hold.
+func (s *Server) acquireMentioned(ctx context.Context, st session.Store, rel string, sess *session.Session) (*app.Runtime, func(), string, error) {
+	if rel == agentBuilder {
+		rt, release, err := s.acquireBuilder(ctx, st, sess)
+		return rt, release, agentBuilder, err
+	}
+	provider, model := sess.Provider, sess.Model
 	abs, err := s.resolve(rel, true)
 	if err != nil {
 		return nil, nil, "", err
@@ -114,7 +123,12 @@ func (s *Server) handleGetAssistant(w http.ResponseWriter, _ *http.Request) {
 // assistantReplacement is the user's own assistant. One with problems does not
 // count: the included one keeps answering.
 func (s *Server) assistantReplacement() (manifest.Spec, bool) {
-	abs, err := s.resolve(assistantFile, true)
+	return s.validAgent(assistantFile)
+}
+
+// validAgent is the manifest at rel, when it has no problems.
+func (s *Server) validAgent(rel string) (manifest.Spec, bool) {
+	abs, err := s.resolve(rel, true)
 	if err != nil {
 		return manifest.Spec{}, false
 	}

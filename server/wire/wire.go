@@ -28,7 +28,7 @@ type Image struct {
 
 // ServerMsg is what mani sends. Type names the payload: token and thinking
 // carry Token, tool_call ToolCall, tool_result ToolResult, usage Usage,
-// permission_request PermissionRequest, delegation Delegation, error Error; done and cancelled
+// permission_request PermissionRequest, delegation Delegation, agent_draft AgentDraft, error Error; done and cancelled
 // carry none; busy carries Busy; structured carries the agent's JSON answer as is.
 type ServerMsg struct {
 	Type    string `json:"type"`
@@ -75,6 +75,17 @@ type DelegationTool struct {
 	Arg    string `json:"arg"`             // what it acts on, shortened
 	Agent  string `json:"agent,omitempty"` // who used it, when it is not the called agent itself
 	Status string `json:"status"`          // running | done | error | cancelled | blocked
+}
+
+// AgentDraft is an agent that agent-builder proposed, to check and save (mani web
+// only). It replaces the one before with the same id and path.
+type AgentDraft struct {
+	ID          string   `json:"id"` // of the delegation it was made in, or of the proposal
+	Name        string   `json:"name"`
+	Path        string   `json:"path"` // where saving puts it, relative to the working folder
+	Text        string   `json:"text"` // the manifest
+	Summary     string   `json:"summary"`
+	Assumptions []string `json:"assumptions"`
 }
 
 type Usage struct {

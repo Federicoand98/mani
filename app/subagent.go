@@ -90,6 +90,14 @@ type AgentSource interface {
 	Load(file string) (manifest.Spec, error)
 }
 
+// HostSource is an AgentSource with agents of the host's own, not only manifests:
+// LoadFor takes the place of Load, and knows who calls. The tools it returns are
+// added to those of the Spec: no manifest can declare them.
+type HostSource interface {
+	AgentSource
+	LoadFor(caller *Runtime, file string) (manifest.Spec, []tool.Tool, error)
+}
+
 // fileAgents is the source of a Runtime built without WithAgents: only the
 // manifests cited by subagents[].agent.
 type fileAgents struct{}
@@ -156,7 +164,14 @@ var agentStartTimeout = time.Minute
 // workspace and limits, under its policy and that of every caller. The run is
 // the caller's, and so is the journal.
 func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task string, c chain) (string, error) {
-	spec, err := r.agents.Load(sa.File)
+	var spec manifest.Spec
+	var tools []tool.Tool
+	var err error
+	if src, ok := r.agents.(HostSource); ok {
+		spec, tools, err = src.LoadFor(r, sa.File)
+	} else {
+		spec, err = r.agents.Load(sa.File)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -196,6 +211,12 @@ func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task 
 	}
 	if err != nil {
 		return "", failed(err)
+	}
+	for _, t := range tools {
+		if err := child.addTool(t, "the host"); err != nil {
+			child.Close()
+			return "", err
+		}
 	}
 	child.journal = r.journal
 	defer func() {

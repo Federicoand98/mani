@@ -17,6 +17,24 @@ export type Mani = {
 	home: string; // the user's home for this test: config.json, auth.json and, without --dir, mani/
 };
 
+// The manifest agent-builder proposes in the fake Ollama; "every day" in the request adds a schedule.
+const coffeeCounter = (bash: 'allow' | 'ask', daily: boolean) => `identity:
+  name: coffee-counter
+  description: "Counts the coffee in the notes"
+  provider: ollama
+  model: "qwen3.5:9b"
+  prompt: "Count the coffee."
+capabilities:
+  tools: [read, bash]
+context:
+  inject: false
+policy:
+  tools:
+    default: ask
+    read: allow
+    bash: ${bash}
+${daily ? 'run:\n  triggers:\n    - { type: daily, at: "07:30", prompt: "Count the coffee" }\n' : ''}`;
+
 // A fake Ollama: two models, and /api/chat streaming one word per chunk. A
 // message containing "slow" streams a word every 400 ms; one containing "code"
 // gets a fenced code block back. /__last returns the last chat request.
@@ -77,9 +95,23 @@ function fakeOllama(): Promise<Server> {
 					setTimeout(() => res.end(refusal), said.includes('slow') ? 3000 : 0);
 					return;
 				}
-				const handOver = said.match(/^delegate ([^:]+): (.+)$/s);
-				const toolCall =
-					lastMsg.role === 'user' && handOver
+				// "create an agent…" goes to agent-builder, which proposes coffee-counter with bash
+				// on allow and, once the error names bash, again with bash on ask.
+				const has = (tool: string) => request.tools?.some((t: { function: { name: string } }) => t.function.name === tool);
+				const tries = msgs.length - 1 - msgs.findLastIndex((m) => m.role === 'user');
+				const fixes = tries > 0 && msgs.filter((m) => m.role === 'tool').length === 1 && lastMsg.content.includes('bash');
+				const proposes = has('propose_agent') && said.startsWith('create an agent') && (tries === 0 || fixes);
+				const handOver = said.startsWith('create an agent') ? [said, 'agent-builder', said] : said.match(/^delegate ([^:]+): (.+)$/s);
+				const toolCall = proposes
+					? {
+							name: 'propose_agent',
+							arguments: {
+								manifest: coffeeCounter(fixes ? 'ask' : 'allow', said.includes('every day')),
+								summary: 'Counts the coffee you still have to buy.',
+								assumptions: ['The notes are in notes.txt']
+							}
+						}
+					: lastMsg.role === 'user' && handOver
 						? { name: 'delegate', arguments: { agent: handOver[1], task: handOver[2] } }
 						: lastMsg.role === 'user' && said.includes('write it')
 							? { name: 'write', arguments: { path: 'out.txt', content: 'written' } }

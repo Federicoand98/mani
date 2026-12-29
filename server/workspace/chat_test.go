@@ -34,7 +34,8 @@ type fakeOllama struct {
 	status  int
 	hold    bool
 	release chan struct{}
-	last    []byte // the body of the last chat request
+	last    []byte   // the body of the last chat request
+	all     [][]byte // those of every one; agentOllama only
 }
 
 func newFakeOllama(t *testing.T) *fakeOllama {

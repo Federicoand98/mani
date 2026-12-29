@@ -74,14 +74,16 @@ func (s *Server) journals() (map[string]*journalSrc, []AgentRef, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	// The included assistant has no manifest in the folder. Its runs stay visible
-	// after agents/assistant.yaml replaces it.
-	spec, err := s.includedAssistant()
-	if err != nil {
-		return nil, nil, err
-	}
-	if _, err := os.Stat(spec.Observability.Journal.Path); err == nil { // opening a journal creates its folder
-		add(spec, agentInfo{AgentRef: AgentRef{Name: spec.Identity.Name}})
+	// The included agents have no manifest in the folder. The runs of the assistant
+	// stay visible after agents/assistant.yaml replaces it.
+	for name, text := range map[string][]byte{assistantAgent: assistantYAML, agentBuilder: agentBuilderYAML} {
+		spec, err := s.included(text, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := os.Stat(spec.Observability.Journal.Path); err == nil { // opening a journal creates its folder
+			add(spec, agentInfo{AgentRef: AgentRef{Name: spec.Identity.Name}})
+		}
 	}
 	return srcs, unrecorded, nil
 }

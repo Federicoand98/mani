@@ -100,6 +100,11 @@ from your next message; a trial keeps the list it started with.
   message only. It sees the conversation and works under its own permissions: nobody delegated to it.
 - **Each delegation is a card in the chat**, with the agent, its task, the tools it used, those it was
   denied, its tokens and its answer. It is still there when you open the conversation again.
+- **One of them makes agents.** `agent-builder` is included in mani. Ask the assistant for a new agent,
+  or write `@agent-builder` and what you need: it proposes a manifest, mani checks it, and the chat
+  shows a draft with its tools, permissions and schedule. Every tool with a risk level starts from
+  `ask`. Nothing is written until you press **Save**, which never replaces a file; the agent is then in
+  `agents/` and answers to its name. That name is taken: a manifest called `agent-builder` goes by its path.
 - **Only in a chat.** A run started by a trigger, by `mani run` or by `mani serve` calls only the
   agents its manifest cites. You are not there to answer, so nothing new appears by itself.
 

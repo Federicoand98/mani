@@ -3,14 +3,15 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick } from 'svelte';
 	import { agentsApi, api, ApiError } from '#lib/api/client.ts';
-	import type { AgentSummary, ChatPart, ContextUsage, ModelLimits, Conversation, ConversationMeta } from '#lib/api/types.ts';
+	import type { AgentDraft, AgentSummary, ChatPart, ContextUsage, ModelLimits, Conversation, ConversationMeta } from '#lib/api/types.ts';
 	import type { ServerMsg } from '#lib/api/wire.ts';
-	import { ASSISTANT, ASSISTANT_FILE, cannotUseTools, complete, completions, mentioned } from '#lib/chat/agents.ts';
+	import { ASSISTANT, ASSISTANT_FILE, BUILDER, builder, cannotUseTools, complete, completions, mentioned, newestDrafts } from '#lib/chat/agents.ts';
 	import { commandHelp, findModel, parseCommand, type Command } from '#lib/chat/commands.ts';
 	import { checkImage, readImage, type Attachment } from '#lib/chat/images.ts';
 	import { toItems } from '#lib/chat/items.ts';
 	import { ChatSocket, type SocketState } from '#lib/chat/socket.ts';
 	import { idle, reduce, start, type Ask, type Turn } from '#lib/chat/turn.ts';
+	import AgentDraftCard from '#lib/components/AgentDraftCard.svelte';
 	import AskCard from '#lib/components/AskCard.svelte';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import DelegationCard from '#lib/components/DelegationCard.svelte';
@@ -79,7 +80,8 @@
 	let caret = $state(0);
 	let mentionAt = $state(0); // the highlighted agent
 	let mentionClosed = $state(''); // the text Esc closed the list on
-	const offered = $derived(input === mentionClosed ? [] : completions(input, caret, agents));
+	const callable = $derived([...agents, builder]);
+	const offered = $derived(input === mentionClosed ? [] : completions(input, caret, callable));
 	const highlighted = $derived(Math.min(mentionAt, offered.length - 1));
 
 	const id = $derived(page.url.searchParams.get('c'));
@@ -254,10 +256,10 @@
 			waitingAgents = false;
 			if (visit !== at || input.trim() !== text) return;
 		}
-		const to = mentioned(text, agents);
+		const to = mentioned(text, callable);
 		if ((!agent || isAssistant) && !selected) return;
-		// Both the model alone and the included assistant summarize by the model's limits.
-		const needsLimits = !to && (!agent || (isAssistant && !ownAssistant));
+		// The model alone and the included agents summarize by the model's limits.
+		const needsLimits = to ? to.path === BUILDER && !!contextModel?.provider && !!contextModel.model : !agent || (isAssistant && !ownAssistant);
 		if (needsLimits && !knownLimits && checkingLimits) {
 			if (waitingLimits === visit) return;
 			const at = visit;
@@ -554,6 +556,10 @@
 	const forgetBefore = $derived(shown.length > keep ? shown.length - keep : -1);
 	const items = $derived(toItems(shown));
 	const firstItemOf = $derived(new Map(items.map((it, k) => [it.i, k] as const).reverse()));
+	const newest = $derived(newestDrafts([
+		...items.flatMap((x) => (x.kind === 'draft' ? [x.draft] : [])),
+		...(answering || busy ? turn.segments.flatMap((s) => (s.kind === 'draft' ? [s.draft] : [])) : [])
+	]));
 	const lastAssistant = $derived(items.findLastIndex((x) => x.kind === 'msg' && x.role === 'assistant'));
 
 	onDestroy(() => {
@@ -569,6 +575,11 @@
 		return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 	}
 </script>
+
+{#snippet draftCard(draft: AgentDraft)}
+	{@const file = agents.find((a) => a.path === draft.path)}
+	<AgentDraftCard {draft} saved={!!file} mention={file?.mention} replaced={!newest.has(draft)} onsaved={loadAgents} />
+{/snippet}
 
 <svelte:window onclick={(e) => pickerOpen && !(e.target as Element).closest('.pick-wrap') && (pickerOpen = false)} />
 
@@ -663,6 +674,8 @@
 					{/if}
 					{#if it.kind === 'tool' && it.delegation}
 						<DelegationCard delegation={it.delegation} answer={it.result} />
+					{:else if it.kind === 'draft'}
+						{@render draftCard(it.draft)}
 					{:else if it.kind === 'tool'}
 						<ToolCard name={it.name} input={it.input} result={it.result} isError={it.isError} />
 					{:else}
@@ -692,6 +705,8 @@
 							<ToolCard name={seg.name} input={seg.input} result={seg.result} isError={seg.isError} running={answering && seg.result === undefined} />
 						{:else if seg.kind === 'delegation'}
 							<DelegationCard delegation={seg.delegation} answer={seg.delegation.answer} />
+						{:else if seg.kind === 'draft'}
+							{@render draftCard(seg.draft)}
 						{:else}
 							<AskCard ask={seg} agent={liveWho} onanswer={(d) => answer(seg, d)} />
 						{/if}
@@ -709,7 +724,7 @@
 						<Icon name="tool" />
 						<span class="grow">
 							<b>{lastSent.to ? t.noToolsMention(lastSent.to) : t.noTools(lastSent.model)}</b>
-							{lastSent.to ? t.noToolsMentionBody : t.noToolsBody}
+							{lastSent.to === BUILDER ? t.noToolsBuilderBody : lastSent.to ? t.noToolsMentionBody : t.noToolsBody}
 						</span>
 						{#if !lastSent.to}<button class="btn secondary small" onclick={toModelOnly}>{t.toModelOnly}</button>{/if}
 					</div>

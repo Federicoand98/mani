@@ -32,6 +32,19 @@ describe('reduce', () => {
 		expect(t.segments.map((s) => (s.kind === 'tool' ? s.result : ''))).toEqual(['1', '2']);
 	});
 
+	it('shows a draft in place of the proposal that made it, and keeps a refused one', () => {
+		const call: [string, unknown] = ['tool_call', { name: 'propose_agent', input: {} }];
+		const result = (is_error: boolean): [string, unknown] => ['tool_result', { name: 'propose_agent', result: 'r', is_error }];
+		const draft = (id: string, path: string, text: string): [string, unknown] => ['agent_draft', { id, path, text }];
+		const t = run(start(0), call, result(true), call, result(false), draft('1', 'a', 'old'), draft('1', 'b', 'b'), draft('1', 'a', 'new'), draft('2', 'a', 'other call'));
+		expect(t.segments).toMatchObject([
+			{ kind: 'tool', isError: true },
+			{ kind: 'draft', draft: { text: 'new' } },
+			{ kind: 'draft', draft: { text: 'b' } },
+			{ kind: 'draft', draft: { text: 'other call' } }
+		]);
+	});
+
 	it('follows each delegation in the place of its call', () => {
 		const call = (agent: string, task: string): [string, unknown] => ['tool_call', { name: 'delegate', input: { agent, task } }];
 		const now = (id: string, agent: string, task: string, status: string, answer?: string): [string, unknown] => [

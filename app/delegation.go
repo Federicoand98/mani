@@ -39,6 +39,18 @@ func (e *delegationEntry) unfinished(tool int) session.DelegationStatus {
 type delegationLogKey struct{}
 type delegationEntryKey struct{}
 
+// DelegationID is the ID of the delegation a call happens in, as in
+// DelegationPayload; "" for a call of the agent of the run itself.
+func DelegationID(ctx context.Context) string {
+	e, ok := ctx.Value(delegationEntryKey{}).(*delegationEntry)
+	if !ok {
+		return ""
+	}
+	e.log.mu.Lock()
+	defer e.log.mu.Unlock()
+	return e.now.ID
+}
+
 // update applies change and emits the result.
 func (e *delegationEntry) update(change func(*DelegationPayload)) {
 	e.log.mu.Lock()

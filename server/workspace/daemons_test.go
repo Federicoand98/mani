@@ -382,7 +382,7 @@ func TestDaemons_ATriggerRunIsOfferedOnlyTheListedAgents(t *testing.T) {
 			chat := func() {
 				t.Helper()
 				ws.replyTo("hello")
-				if got, want := e.offered(), []string{"clerk", "helper"}; !slices.Equal(got, want) {
+				if got, want := e.offered(), []string{"agent-builder", "clerk", "helper"}; !slices.Equal(got, want) {
 					t.Errorf("in chat: offered %q, want %q", got, want)
 				}
 			}

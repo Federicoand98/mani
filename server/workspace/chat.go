@@ -64,7 +64,7 @@ type chats struct {
 
 	// mentioned hands out the Runtime of an agent called for one message, and its
 	// name (Server.acquireMentioned).
-	mentioned func(ctx context.Context, st session.Store, rel, provider, model string) (*app.Runtime, func(), string, error)
+	mentioned func(ctx context.Context, st session.Store, rel string, sess *session.Session) (*app.Runtime, func(), string, error)
 
 	// allowed holds "Allow for this conversation" answers, per conversation and
 	// scope: one tool of one agent (M8.5-12). It lives as long as mani web: the
@@ -368,6 +368,9 @@ func (c *chats) toDTO(sess *session.Session) Conversation {
 				if d, ok := sess.Delegations[v.ID]; ok && v.Name == "delegate" {
 					part.Delegation = toDelegation(d)
 				}
+				for _, d := range sess.Drafts[v.ID] {
+					part.Drafts = append(part.Drafts, AgentDraft(d))
+				}
 				msg.Parts = append(msg.Parts, part)
 			case core.ToolResultBlock:
 				msg.Parts = append(msg.Parts, ChatPart{Type: "tool_result", Name: names[v.ToolUseID], Text: v.Content, IsError: v.IsError})
@@ -541,7 +544,8 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		return errFolderClosed
 	}
 
-	ctx, cancel := context.WithCancel(app.WithSource(c.ctx, "web"))
+	drafts := &draftLog{}
+	ctx, cancel := context.WithCancel(context.WithValue(app.WithSource(c.ctx, "web"), draftLogKey{}, drafts))
 	t := &turn{agent: answeredBy, cancel: cancel, subs: map[*subscriber]bool{sub: true}, pending: map[string]*ask{}}
 	c.turns[id] = t
 	c.wg.Add(1)
@@ -560,6 +564,15 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		defer release()
 		var last wire.ServerMsg
 		delegations := map[string]session.Delegation{}
+		var proposed []proposedDraft
+		showDrafts := func(ready func(proposedDraft) bool) {
+			for _, d := range drafts.take(ready) {
+				proposed = append(proposed, d)
+				t.broadcast(wire.ServerMsg{Type: "agent_draft", Payload: wire.AgentDraft{
+					ID: d.id, Name: d.Name, Path: d.Path, Text: d.Text, Summary: d.Summary, Assumptions: d.Assumptions,
+				}})
+			}
+		}
 		for ev := range events {
 			if p, ok := ev.Payload.(app.DelegationPayload); ok {
 				delegations[p.ID] = p.Delegation
@@ -580,8 +593,17 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 				}
 				t.broadcast(m)
 			}
+			result, _ := ev.Payload.(app.ToolCallResultPayload)
+			showDrafts(func(d proposedDraft) bool {
+				_, started := delegations[d.id]
+				return started || !d.delegated && result.Name == proposeAgent
+			})
 		}
+		showDrafts(func(proposedDraft) bool { return true })
 		// The run is over: nobody else touches the session.
+		for _, d := range proposed {
+			keepDraft(sess, d)
+		}
 		if len(delegations) > 0 {
 			if sess.Delegations == nil {
 				sess.Delegations = map[string]session.Delegation{}
@@ -617,7 +639,7 @@ func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int, me
 		return d.rt, func() {}, "", nil
 	}
 	if mentioned != "" {
-		return c.mentioned(c.ctx, st, mentioned, sess.Provider, sess.Model)
+		return c.mentioned(c.ctx, st, mentioned, sess)
 	}
 	rt, release, err := c.usualRuntime(sess, st, keep)
 	return rt, release, "", err

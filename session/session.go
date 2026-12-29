@@ -43,7 +43,10 @@ type Session struct {
 	// AnsweredBy names the agent that answered one message only (an @name in the
 	// console), by the index of the message in Memory.
 	AnsweredBy map[int]string
-	memory     core.Memory
+	// Drafts are the agents proposed in the conversation, by the id of the call
+	// they came from: the proposal, or the delegate call it happened in.
+	Drafts map[string][]AgentDraft
+	memory core.Memory
 }
 
 // DelegationStatus is how a delegation, or one tool used in it, is going.
@@ -73,6 +76,15 @@ type DelegationTool struct {
 	Arg    string           `json:"arg"`             // what it acts on, shortened
 	Agent  string           `json:"agent,omitempty"` // who used it, when it is not the called agent itself
 	Status DelegationStatus `json:"status"`
+}
+
+// AgentDraft is the manifest of a new agent, proposed and not saved.
+type AgentDraft struct {
+	Name        string   `json:"name"`
+	Path        string   `json:"path"` // where saving puts it, relative to the working folder
+	Text        string   `json:"text"`
+	Summary     string   `json:"summary"`
+	Assumptions []string `json:"assumptions"`
 }
 
 type CompactionCheckpoint struct {

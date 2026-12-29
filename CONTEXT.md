@@ -209,6 +209,13 @@ binary: it reads on its own, asks before anything riskier, and delegates to the 
 folder. `agents/assistant.yaml` replaces it. Distinct from "Model only", which has no tools.
 _Avoid_: Default agent, Copilot, Orchestrator.
 
+**Agent builder**:
+The included agent `agent-builder`, which drafts new agents in the console. Called with `@`, or
+through `delegate` in a chat, it writes a manifest and proposes it with `propose_agent`, a tool that
+no manifest can declare. The result is a **draft**: checked, shown in the conversation, and on disk
+only when the user saves it.
+_Avoid_: Wizard, Generator, Meta-agent.
+
 **Home**:
 The folder `mani web` opens when no `--dir` is given: `~/mani`, with the manifests in `agents/`.
 Distinct from the user's home directory and from an agent's `workspace`.

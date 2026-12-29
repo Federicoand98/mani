@@ -151,6 +151,20 @@ export interface ChatPart {
    * Of a tool_call to delegate: what the called agent did. Its answer is the tool_result.
    */
   delegation?: Delegation;
+  /**
+   * Of a tool_call: the agents proposed in it, or in the work it delegated.
+   */
+  drafts?: AgentDraft[];
+}
+/**
+ * AgentDraft is wire.AgentDraft as saved with the conversation.
+ */
+export interface AgentDraft {
+  name: string;
+  path: string;
+  text: string;
+  summary: string;
+  assumptions: string[];
 }
 /**
  * Delegation is wire.Delegation as saved with the conversation.

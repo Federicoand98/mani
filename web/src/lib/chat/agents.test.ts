@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSummary } from '../api/types.ts';
-import { cannotUseTools, complete, completions, mentioned } from './agents.ts';
+import { cannotUseTools, complete, completions, mentioned, newestDrafts } from './agents.ts';
 
 const agent = (mention: string) => ({ mention, path: mention + '.yaml' }) as AgentSummary;
 const agents = ['review', 'review bot', 'agents/review', 'Clerk', ''].map(agent); // '' has problems
@@ -56,4 +56,9 @@ it.each([
 	['', false]
 ])('knows a model without tools: %s', (error, want) => {
 	expect(cannotUseTools(error)).toBe(want);
+});
+
+it('keeps the last draft of each file', () => {
+	const drafts = [{ path: 'a', n: 1 }, { path: 'b', n: 2 }, { path: 'a', n: 3 }];
+	expect([...newestDrafts(drafts)].map((d) => d.n).sort()).toEqual([2, 3]);
 });

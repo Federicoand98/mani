@@ -31,7 +31,7 @@ export interface Image {
 /**
  * ServerMsg is what mani sends. Type names the payload: token and thinking
  * carry Token, tool_call ToolCall, tool_result ToolResult, usage Usage,
- * permission_request PermissionRequest, delegation Delegation, error Error; done and cancelled
+ * permission_request PermissionRequest, delegation Delegation, agent_draft AgentDraft, error Error; done and cancelled
  * carry none; busy carries Busy; structured carries the agent's JSON answer as is.
  */
 export interface ServerMsg {
@@ -79,6 +79,18 @@ export interface DelegationTool {
   arg: string; // what it acts on, shortened
   agent?: string; // who used it, when it is not the called agent itself
   status: string; // running | done | error | cancelled | blocked
+}
+/**
+ * AgentDraft is an agent that agent-builder proposed, to check and save (mani web
+ * only). It replaces the one before with the same id and path.
+ */
+export interface AgentDraft {
+  id: string; // of the delegation it was made in, or of the proposal
+  name: string;
+  path: string; // where saving puts it, relative to the working folder
+  text: string; // the manifest
+  summary: string;
+  assumptions: string[];
 }
 export interface Usage {
   input: number /* int */;

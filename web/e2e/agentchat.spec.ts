@@ -241,6 +241,69 @@ test('@name, completed from the keyboard, sends one message to an agent', async 
 	await expect(page.getByRole('button', { name: 'Model only', exact: true })).toBeVisible();
 });
 
+/** The card of the agent the fake model proposes when asked to create one. */
+const draftCard = (page: Page) => page.getByRole('region', { name: 'Draft of coffee-counter' });
+
+test('an agent made by talking: corrected by the model, saved by a click, then called', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await say(page, 'create an agent that counts the coffee in my notes');
+	const card = draftCard(page);
+	const file = join(mani.home, 'agents/coffee-counter.yaml');
+	const complete = async () => {
+		await expect(card).toHaveCount(1); // the refused proposal has none
+		await expect(card).toContainText('Counts the coffee you still have to buy.');
+		await expect(card).toContainText(/read/i);
+		await expect(card).toContainText(/ask/i);
+		await expect(card).toContainText('The notes are in notes.txt');
+		await expect(card).not.toContainText('Runs on its own');
+		await expect(card.getByRole('button', { name: 'Open in the workbench' })).toBeVisible();
+		await expect(card.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+		expect(existsSync(file)).toBe(false);
+	};
+	await complete();
+	await expect(asks(page)).toHaveCount(0);
+	await page.reload();
+	await complete();
+	await page.screenshot({ path: 'test-results/m8-5/draft.png', animations: 'disabled' });
+
+	await card.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(card).toContainText('Saved');
+	await expect(card).toContainText('@coffee-counter');
+	await page.screenshot({ path: 'test-results/m8-5/draft-saved.png', animations: 'disabled' });
+	expect(readFileSync(file, 'utf8')).toContain('    bash: ask\n');
+
+	await say(page, '@coffee-counter hello');
+	await expect(page.locator('.msg.assistant', { hasText: 'Hello there, friend' }).locator('.who')).toContainText('coffee-counter');
+});
+
+test('@agent-builder answers where the agent of the conversation leaves the model to the settings', async ({ page, mani }) => {
+	seed(mani.home);
+	writeFileSync(join(mani.home, 'agents/plain.yaml'), 'identity: { name: plain, prompt: "help" }\n');
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat?agent=agents%2Fplain.yaml');
+	await say(page, '@agent-builder create an agent that counts');
+	await expect(page.locator('.msg.assistant .who').last()).toContainText('agent-builder');
+	await expect(page.getByText('Hello there, friend')).toBeVisible();
+});
+
+test('a draft that runs on its own says when, and opens in the workbench unsaved', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await say(page, 'create an agent that counts the coffee every day');
+	const card = draftCard(page);
+	await expect(card).toContainText('Runs on its own');
+	await expect(card).toContainText('07:30');
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+	await page.screenshot({ path: 'test-results/m8-5/draft-schedule.png', animations: 'disabled' });
+
+	await card.getByRole('button', { name: 'Open in the workbench' }).click();
+	await expect(page).toHaveURL(mani.url + '/agents/new');
+	await expect(page.locator('#f-name')).toHaveValue('coffee-counter');
+	expect(existsSync(join(mani.home, 'agents/coffee-counter.yaml'))).toBe(false);
+});
+
 test('Customize writes the assistant of this folder once, and opens it', async ({ page, mani }) => {
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/chat');

@@ -22,8 +22,9 @@ type sessionDTO struct {
 	Compaction *CompactionCheckpoint `json:"compaction,omitempty"`
 	Context    *core.ContextUsage    `json:"context,omitempty"`
 
-	Delegations map[string]Delegation `json:"delegations,omitempty"`
-	AnsweredBy  map[int]string        `json:"answered_by,omitempty"`
+	Delegations map[string]Delegation   `json:"delegations,omitempty"`
+	AnsweredBy  map[int]string          `json:"answered_by,omitempty"`
+	Drafts      map[string][]AgentDraft `json:"drafts,omitempty"`
 }
 
 type messageDTO struct {
@@ -70,6 +71,7 @@ func toSessionDTO(s *Session) sessionDTO {
 
 		Delegations: s.Delegations,
 		AnsweredBy:  s.AnsweredBy,
+		Drafts:      s.Drafts,
 	}
 }
 
@@ -122,6 +124,7 @@ func (d sessionDTO) toSession() *Session {
 
 		Delegations: d.Delegations,
 		AnsweredBy:  d.AnsweredBy,
+		Drafts:      d.Drafts,
 	}
 }
 

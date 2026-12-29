@@ -19,3 +19,18 @@ it('matches results to calls made together, and keeps who answered', () => {
 		{ kind: 'msg', parts: [{ text: expect.stringContaining('"ok": true') }] }
 	]);
 });
+
+it('puts drafts after their call, and drops the card of a proposal that went well', () => {
+	const drafts = [{ name: 'a', path: 'agents/a.yaml', text: '', summary: '', assumptions: [] }];
+	const call = (name: string, more = {}) => ({ role: 'assistant', parts: [{ type: 'tool_call', name, input: '{}', ...more }] });
+	const result = (name: string, isError = false) => ({ role: 'tool', parts: [{ type: 'tool_result', name, text: 'r', isError }] });
+	expect(toItems([
+		call('propose_agent'), result('propose_agent', true), call('propose_agent', { drafts }), result('propose_agent'),
+		call('delegate', { drafts }), result('delegate')
+	])).toMatchObject([
+		{ kind: 'tool', name: 'propose_agent', isError: true },
+		{ kind: 'draft', draft: drafts[0] },
+		{ kind: 'tool', name: 'delegate', result: 'r' },
+		{ kind: 'draft', draft: drafts[0] }
+	]);
+});

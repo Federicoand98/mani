@@ -1,4 +1,5 @@
-import type { Delegation, ServerMsg } from '../api/wire.ts';
+import type { AgentDraft, Delegation, ServerMsg } from '../api/wire.ts';
+import { PROPOSE } from './items.ts';
 
 // The reply being written, folded from the WebSocket messages into the order
 // things happened: text, tool calls with their results, approval requests.
@@ -20,6 +21,7 @@ export type Segment =
 	| { kind: 'text'; text: string }
 	| { kind: 'tool'; name: string; input: Record<string, unknown>; result?: string; isError?: boolean }
 	| { kind: 'delegation'; delegation: Delegation }
+	| { kind: 'draft'; draft: AgentDraft }
 	| Ask;
 
 export type Turn = {
@@ -86,7 +88,8 @@ export function reduce(t: Turn, m: ServerMsg, now: number): Turn {
 			for (let i = segs.length - 1; i >= 0; i--) {
 				const s = segs[i];
 				if (s.kind === 'tool' && s.name === p.name && s.result === undefined) {
-					segs[i] = { ...s, result: String(p.result ?? ''), isError: Boolean(p.is_error) };
+					if (s.name === PROPOSE && !p.is_error) segs.splice(i, 1); // its draft says it all
+					else segs[i] = { ...s, result: String(p.result ?? ''), isError: Boolean(p.is_error) };
 					break;
 				}
 			}
@@ -99,6 +102,13 @@ export function reduce(t: Turn, m: ServerMsg, now: number): Turn {
 			// The first one takes the place of its call, which does not carry the id.
 			if (at < 0) at = segs.findIndex((s) => s.kind === 'tool' && s.name === 'delegate' && s.result === undefined && s.input.task === d.task && (s.input.agent ?? '') === d.agent);
 			segs[at < 0 ? segs.length : at] = { kind: 'delegation', delegation: d };
+			return { ...t, segments: segs };
+		}
+		case 'agent_draft': {
+			const draft = m.payload as AgentDraft;
+			const segs = [...t.segments];
+			const at = segs.findIndex((s) => s.kind === 'draft' && s.draft.id === draft.id && s.draft.path === draft.path);
+			segs[at < 0 ? segs.length : at] = { kind: 'draft', draft };
 			return { ...t, segments: segs };
 		}
 		case 'permission_request': {

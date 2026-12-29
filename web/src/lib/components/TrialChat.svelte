@@ -3,10 +3,12 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { agentsApi } from '../api/client.ts';
 	import type { ContextUsage } from '../api/types.ts';
-	import type { ServerMsg } from '../api/wire.ts';
+	import type { AgentDraft, ServerMsg } from '../api/wire.ts';
+	import { newestDrafts } from '../chat/agents.ts';
 	import { ChatSocket } from '../chat/socket.ts';
 	import { idle, reduce, start, type Ask, type Segment, type Turn } from '../chat/turn.ts';
 	import { getKeep } from '../prefs.ts';
+	import AgentDraftCard from './AgentDraftCard.svelte';
 	import AskCard from './AskCard.svelte';
 	import DelegationCard from './DelegationCard.svelte';
 	import ChatMessage from './ChatMessage.svelte';
@@ -82,8 +84,17 @@
 		socket.send({ type: 'input', input: t, keep: getKeep() });
 	}
 
+	let savedDrafts = $state<string[]>([]); // their paths
+	const newest = $derived(newestDrafts(
+		[...history.flatMap((h) => (h.kind === 'reply' ? h.segments : [])), ...turn.segments].flatMap((s) => (s.kind === 'draft' ? [s.draft] : []))
+	));
+
 	const answer = (a: Ask, decision: string) => socket?.send({ type: 'permission_response', request_id: a.id, decision });
 </script>
+
+{#snippet draftCard(draft: AgentDraft)}
+	<AgentDraftCard {draft} trial saved={savedDrafts.includes(draft.path)} replaced={!newest.has(draft)} onsaved={() => (savedDrafts = [...savedDrafts, draft.path])} />
+{/snippet}
 
 <div class="trial">
 	<div class="log" bind:this={log} role="log" aria-busy={turn.status !== 'idle'}>
@@ -100,6 +111,7 @@
 					{#if s.kind === 'text'}<ChatMessage role="assistant" parts={[{ type: 'text', text: s.text }]} {who} />
 					{:else if s.kind === 'tool'}<ToolCard name={s.name} input={s.input} result={s.result} isError={s.isError} />
 					{:else if s.kind === 'delegation'}<DelegationCard delegation={s.delegation} answer={s.delegation.answer} />
+					{:else if s.kind === 'draft'}{@render draftCard(s.draft)}
 					{:else}<AskCard ask={s} agent={who} onanswer={() => {}} />{/if}
 				{/each}
 				{#if h.error}<div class="banner error" role="alert"><Icon name="x" /><span>{h.error}</span></div>{/if}
@@ -111,6 +123,7 @@
 				{#if s.kind === 'text'}<ChatMessage role="assistant" parts={[{ type: 'text', text: s.text }]} {who} streaming={k === turn.segments.length - 1} />
 				{:else if s.kind === 'tool'}<ToolCard name={s.name} input={s.input} result={s.result} isError={s.isError} running={s.result === undefined} />
 				{:else if s.kind === 'delegation'}<DelegationCard delegation={s.delegation} answer={s.delegation.answer} />
+				{:else if s.kind === 'draft'}{@render draftCard(s.draft)}
 				{:else}<AskCard ask={s} agent={who} onanswer={(d) => answer(s, d)} />{/if}
 			{/each}
 		{/if}

@@ -1,4 +1,5 @@
 import type { AgentSummary } from '../api/types.ts';
+import { m } from '../messages/en.ts';
 
 // Who answers in the chat: the assistant, an agent of the folder or the model alone.
 
@@ -6,6 +7,14 @@ import type { AgentSummary } from '../api/types.ts';
 export const ASSISTANT = 'assistant';
 /** A valid manifest here answers instead of the included assistant. */
 export const ASSISTANT_FILE = 'agents/assistant.yaml';
+/** The included agent that drafts new ones (agentBuilder in builder.go): it has no file, and answers only when called. */
+export const BUILDER = 'agent-builder';
+export const builder = { path: BUILDER, name: BUILDER, mention: BUILDER, description: m.chat.builderBody } as AgentSummary;
+
+/** The newest draft for each file: an older one gave way to it. */
+export function newestDrafts<T extends { path: string }>(drafts: T[]): Set<T> {
+	return new Set(new Map(drafts.map((d) => [d.path, d])).values());
+}
 
 /** The agent a message starts by calling with @name (M8.5-14), or null. */
 export function mentioned(text: string, agents: AgentSummary[]): AgentSummary | null {

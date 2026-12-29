@@ -15,6 +15,7 @@ import (
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/session"
+	"github.com/Federicoand98/mani/tool"
 	"github.com/Federicoand98/mani/tool/mcp"
 )
 
@@ -114,6 +115,7 @@ func (s *Server) acquireRuntime(ctx context.Context, rel, provider, model string
 	v := version(data)
 	spec, problems := manifest.CheckFile(data, abs)
 	key, built := rel, provider+"\x00"+model
+	source := calledAgents{s: s}
 	var offered []app.AgentRef
 	if chat && delegates(spec) {
 		if offered, err = s.folderAgents(); err != nil {
@@ -160,9 +162,12 @@ func (s *Server) acquireRuntime(ctx context.Context, rel, provider, model string
 	if spec.Identity.Provider == "" && spec.Identity.Model == "" {
 		spec.Identity.Provider, spec.Identity.Model = provider, model
 	}
+	if chat && delegates(spec) {
+		source = s.agentsInChat(offered)
+	}
 	s.anchor(&spec)
 	spec.File = rel // the runs of this agent say which file it was
-	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s, offered}))
+	rt, err := buildAgent(ctx, spec, app.WithAgents(source))
 	if err != nil {
 		err = fmt.Errorf("the agent %s cannot start: %w", rel, err)
 		if ctx.Err() == nil { // not a console or daemon shutting down
@@ -240,7 +245,29 @@ type calledAgents struct {
 	offered []app.AgentRef
 }
 
+// agentsInChat offers the agents of the folder, and agent-builder.
+func (s *Server) agentsInChat(folder []app.AgentRef) calledAgents {
+	c := calledAgents{s: s, offered: slices.Clone(folder)}
+	about := ""
+	if b, err := s.included(agentBuilderYAML, agentBuilder); err == nil {
+		about = b.Identity.Description
+	}
+	c.offered = append(c.offered, app.AgentRef{Name: agentBuilder, Description: about, File: agentBuilder})
+	return c
+}
+
 func (c calledAgents) Agents() []app.AgentRef { return c.offered }
+
+// LoadFor is Load, and gives agent-builder the model of its caller and the tool
+// that no manifest can declare.
+func (c calledAgents) LoadFor(caller *app.Runtime, file string) (manifest.Spec, []tool.Tool, error) {
+	if file == agentBuilder {
+		spec, err := c.s.includedBuilder(caller.Provider(), caller.ModelName(), true)
+		return spec, []tool.Tool{c.s.proposeTool()}, err
+	}
+	spec, err := c.Load(file)
+	return spec, nil, err
+}
 
 func (c calledAgents) Load(file string) (manifest.Spec, error) {
 	spec, err := manifest.Load(file)
@@ -292,7 +319,7 @@ func (s *Server) folderAgents() ([]app.AgentRef, error) {
 
 // callNames gives each valid agent, by path, the name that calls it. agents are
 // in path order: the first with an identity.name keeps it, the path tells the
-// others apart.
+// others apart. The name of agent-builder is taken.
 func callNames(agents []AgentSummary) map[string]string {
 	out, taken := map[string]string{}, map[string]bool{}
 	for _, a := range agents {
@@ -300,7 +327,7 @@ func callNames(agents []AgentSummary) map[string]string {
 			continue
 		}
 		for _, name := range []string{oneLine(a.Name), strings.TrimSuffix(a.Path, path.Ext(a.Path)), a.Path} {
-			if !taken[name] {
+			if !taken[name] && !strings.EqualFold(name, agentBuilder) {
 				taken[name] = true
 				out[a.Path] = name
 				break

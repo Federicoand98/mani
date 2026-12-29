@@ -145,6 +145,17 @@ type ChatPart struct {
 	IsError   bool   `json:"isError,omitempty"`
 	// Of a tool_call to delegate: what the called agent did. Its answer is the tool_result.
 	Delegation *Delegation `json:"delegation,omitempty"`
+	// Of a tool_call: the agents proposed in it, or in the work it delegated.
+	Drafts []AgentDraft `json:"drafts,omitempty"`
+}
+
+// AgentDraft is wire.AgentDraft as saved with the conversation.
+type AgentDraft struct {
+	Name        string   `json:"name"`
+	Path        string   `json:"path"`
+	Text        string   `json:"text"`
+	Summary     string   `json:"summary"`
+	Assumptions []string `json:"assumptions"`
 }
 
 // Delegation is wire.Delegation as saved with the conversation.

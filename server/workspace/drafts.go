@@ -56,15 +56,16 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	s.anchor(&spec)
 	spec.Observability.Journal.Enabled = false
 
-	var offered []app.AgentRef
+	source := calledAgents{s: s}
 	if delegates(spec) { // a trial is a chat; its list stays the one of its start
-		var err error
-		if offered, err = s.folderAgents(); err != nil {
+		offered, err := s.folderAgents()
+		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		source = s.agentsInChat(offered)
 	}
-	rt, err := buildAgent(s.chats.ctx, spec, app.WithAgents(calledAgents{s, offered}))
+	rt, err := buildAgent(s.chats.ctx, spec, app.WithAgents(source))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "the agent cannot start: "+err.Error())
 		return

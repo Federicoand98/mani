@@ -43,6 +43,7 @@ func TestFileStore_RoundTripKeepsEveryBlock(t *testing.T) {
 	s.Delegations = map[string]Delegation{"call_1": {Agent: "helper", Status: DelegationDone, InputTokens: 3,
 		Tools: []DelegationTool{{Name: "read", Arg: "a.txt", Status: DelegationBlocked}}}}
 	s.AnsweredBy = map[int]string{0: "helper"}
+	s.Drafts = map[string][]AgentDraft{"call_1": {{Name: "a", Path: "agents/a.yaml", Text: "x", Summary: "y", Assumptions: []string{"z"}}}}
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +60,8 @@ func TestFileStore_RoundTripKeepsEveryBlock(t *testing.T) {
 	if !ok || img.MediaType != "image/png" || string(img.Data) != string(png) {
 		t.Errorf("image lost: %#v", msgs[0].Content[1])
 	}
-	if !reflect.DeepEqual(got.Delegations, s.Delegations) || !reflect.DeepEqual(got.AnsweredBy, s.AnsweredBy) {
-		t.Errorf("after reload: delegations %+v, answered by %v", got.Delegations, got.AnsweredBy)
+	if !reflect.DeepEqual(got.Delegations, s.Delegations) || !reflect.DeepEqual(got.AnsweredBy, s.AnsweredBy) || !reflect.DeepEqual(got.Drafts, s.Drafts) {
+		t.Errorf("after reload: delegations %+v, answered by %v, drafts %+v", got.Delegations, got.AnsweredBy, got.Drafts)
 	}
 	if got.Provider != "ollama" {
 		t.Errorf("provider = %q", got.Provider)
