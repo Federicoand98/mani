@@ -689,10 +689,8 @@ func (c *contextClient) ModelInfo(ctx context.Context) (core.ModelLimits, error)
 }
 
 func (r *Runtime) checkAuxBudget(ctx context.Context) error {
-	if bs := budgetFrom(ctx, r); bs != nil && r.maxTokens > 0 {
-		bs.mu.Lock()
-		defer bs.mu.Unlock()
-		if bs.tokens >= r.maxTokens {
+	for ; r != nil; r = r.caller {
+		if bs := budgetFrom(ctx, r); bs != nil && r.maxTokens > 0 && bs.usedTokens() >= r.maxTokens {
 			return fmt.Errorf("budget: max_tokens reached before compaction")
 		}
 	}
@@ -714,17 +712,22 @@ func (r *Runtime) reportAuxUsage(ctx context.Context, st *contextRun, resp core.
 	return r.chargeUsage(ctx, u)
 }
 
+// chargeUsage counts u in the budget of r and of every caller, all of them before
+// one stops the run.
 func (r *Runtime) chargeUsage(ctx context.Context, u core.TokenUsage) error {
 	if u.InputTokens < 0 || u.OutputTokens < 0 {
 		return fmt.Errorf("context: provider reported negative token usage")
 	}
-	if bs := budgetFrom(ctx, r); bs != nil {
-		bs.mu.Lock()
-		defer bs.mu.Unlock()
-		bs.tokens += u.InputTokens + u.OutputTokens
-		if r.maxTokens > 0 && bs.tokens > r.maxTokens {
-			return fmt.Errorf("budget: max_tokens reached during compaction (limit: %d)", r.maxTokens)
+	var over error
+	for ; r != nil; r = r.caller {
+		bs := budgetFrom(ctx, r)
+		if bs == nil {
+			continue
+		}
+		used := bs.addTokens(u.InputTokens + u.OutputTokens)
+		if over == nil && r.maxTokens > 0 && used > r.maxTokens {
+			over = fmt.Errorf("budget: max_tokens reached during compaction (limit: %d)", r.maxTokens)
 		}
 	}
-	return nil
+	return over
 }

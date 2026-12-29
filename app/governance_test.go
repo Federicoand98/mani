@@ -117,7 +117,7 @@ func TestBudget_PerRunReset(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // Every producer of a guardrail event must use a word journal.RunRecord.apply counts.
-// manifestPolicyHook used to write "denied" while apply counts "deny", so a tool
+// The policy.tools hook used to write "denied" while apply counts "deny", so a tool
 // blocked by policy.tools was recorded but never showed up in journal.Summary.Blocked —
 // the audit trail said the run was clean.
 func TestManifestPolicy_DenyIsCountedAsBlocked(t *testing.T) {
@@ -133,10 +133,7 @@ func TestManifestPolicy_DenyIsCountedAsBlocked(t *testing.T) {
 	j := journal.NewInMemory(10)
 	RegisterJournal(rt, j)
 
-	rt.permission = NewPermissionManager()
-	rt.agent.AddPreToolUseHook(manifestPolicyHook(
-		map[string]manifest.RiskPolicy{"bash": manifest.RiskPolicyDeny}, rt.permission, rt,
-	))
+	registerToolsPolicy(rt, map[string]manifest.RiskPolicy{"bash": manifest.RiskPolicyDeny})
 
 	drain(rt.Execute(context.Background(), "list the files"))
 

@@ -173,7 +173,7 @@ func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task 
 		child.journal = nil // the caller's: Close would close it
 		child.Close()
 	}()
-	child.adoptGovernance(r)
+	child.adoptGovernance(slices.ContainsFunc(r.listed, func(f string) bool { return sameFile(f, sa.File) }))
 
 	depth := depthFrom(ctx) + 1
 	mem := core.NewInMemory()

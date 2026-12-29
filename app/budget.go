@@ -21,6 +21,16 @@ type budgetState struct {
 	toolCalls int
 }
 
+func (b *budgetState) usedTokens() int { return b.addTokens(0) }
+
+// addTokens returns the total.
+func (b *budgetState) addTokens(n int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tokens += n
+	return b.tokens
+}
+
 type budgetKey struct{ rt *Runtime }
 
 func budgetFrom(ctx context.Context, rt *Runtime) *budgetState {
@@ -35,9 +45,7 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 		// counts a reply before one of them stops the run.
 		charge := func(ctx context.Context, p *core.PostLLMCallPayload) error {
 			if bs := budgetFrom(ctx, rt); bs != nil {
-				bs.mu.Lock()
-				bs.tokens += p.Response.Usage.InputTokens + p.Response.Usage.OutputTokens
-				bs.mu.Unlock()
+				bs.addTokens(p.Response.Usage.InputTokens + p.Response.Usage.OutputTokens)
 			}
 			return nil
 		}
@@ -48,11 +56,7 @@ func RegisterBudget(rt *Runtime, spec manifest.LimitsSpec) {
 				return nil
 			}
 
-			bs.mu.Lock()
-			over := bs.tokens > spec.MaxTokens
-			bs.mu.Unlock()
-
-			if over {
+			if bs.usedTokens() > spec.MaxTokens {
 				return fmt.Errorf("budget: max_tokens reached (limit: %d)", spec.MaxTokens)
 			}
 

@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -48,13 +49,16 @@ type Runtime struct {
 	mcpSessions     []*mcp.Session
 	toolFrom        map[string]string // tool name -> who defined it, for duplicate errors (see addTool)
 	toolHost        map[string]string // tool name -> host of its MCP server's url, for policy.network
+	toolDef         map[string]any    // tool name -> what defines it: see sameTool
 	subagents       map[string]manifest.SubagentSpec
+	listed          []string    // files of the agents the manifest itself lists in subagents
 	path            string      // of the manifest, "" when it has no file: see chain
 	agents          AgentSource // loads the manifests delegate calls
 	// build is Build: naming it in a tool constructor is an initialization cycle.
 	build      func(context.Context, manifest.Spec, ...BuildOption) (*Runtime, error)
 	governance []governor             // hooks every subagent inherits, in order: see govern
-	called     bool                   // by another agent: govern waits for adoptGovernance
+	askers     []asker                // who may want a permission request, the callers' included
+	caller     *Runtime               // the agent that called this one; govern waits for adoptGovernance
 	networks   []manifest.NetworkSpec // policy.network in force, the callers' included
 	journal    journal.Journal
 	agentInfo  journal.Agent  // who runs, for the journal and parked approvals
@@ -136,6 +140,9 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 			}
 			r.toolHost[t.Name()] = host
 		}
+		def := spec
+		def.Name, def.Tools = "", nil // how the manifest calls the server and what else it takes from it
+		r.defineTool(t.Name(), def)
 	}
 
 	slog.Info("[mcp] server connected", "name", spec.Name, "transport", sess.Transport(), "tools", len(sess.Tools()))
@@ -144,16 +151,57 @@ func (r *Runtime) AddMCPServer(ctx context.Context, spec mcp.ServerSpec) error {
 
 func (r *Runtime) UsePermissionManager() *Runtime {
 	r.permission = NewPermissionManager()
-	hook := r.permission.Hook()
-	r.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
+	r.addAsker(asker{r.permission, func(*Runtime, string) bool { return true }})
+	r.permission.record = r.recordPermission
 	return r
+}
+
+// asker is an agent that may want a permission request before a call.
+type asker struct {
+	mgr *PermissionManager
+	// wants is told who acts: the agent of the run, or one called below it.
+	wants func(acting *Runtime, toolName string) bool
+}
+
+// addAsker makes a one of those asked about every call. However many of them want
+// a request, one hook makes a single one.
+func (r *Runtime) addAsker(a asker) {
+	r.askers = append(r.askers, a)
+	if len(r.askers) > 1 {
+		return // the hook is there
+	}
+	hook := func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
+		var ms []*PermissionManager
+		for _, a := range r.askers {
+			if a.wants(r, toolName) {
+				ms = append(ms, a.mgr)
+			}
+		}
+		return checkAll(ctx, ms, toolName, level, input)
+	}
+	r.govern(phaseAsk, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
+}
+
+func (r *Runtime) defineTool(name string, def any) {
+	if r.toolDef == nil {
+		r.toolDef = map[string]any{}
+	}
+	r.toolDef[name] = def
+}
+
+// sameTool reports whether a and b have the same tool under name. The name is
+// not enough: a subprocess or an MCP server can give it to anything.
+func sameTool(a, b *Runtime, name string) bool {
+	da, okA := a.toolDef[name]
+	db, okB := b.toolDef[name]
+	return okA && okB && reflect.DeepEqual(da, db)
 }
 
 // govern installs a governance hook (policy, budget, journal, truncation) on the
 // agent and records it, so that every subagent spawned later gets the same chain
 // in the same order: a child must never be allowed what its parent is denied.
 func (r *Runtime) govern(phase governPhase, install func(*core.Agent)) {
-	if !r.called {
+	if r.caller == nil {
 		install(r.agent)
 	}
 	r.governance = append(r.governance, governor{phase, install})
@@ -161,14 +209,16 @@ func (r *Runtime) govern(phase governPhase, install func(*core.Agent)) {
 
 // governPhase orders the hooks of a chain of agents, each with its own policy.
 // Every phase ends for the whole chain before the next one starts: a call is in
-// the journal before a policy refuses it, a secret is masked before a result is
-// cut, a reply is on every budget before one of them stops the run.
+// the journal before a policy refuses it, nobody is asked about a call that a
+// policy refuses, a secret is masked before a result is cut, a reply is on every
+// budget before one of them stops the run.
 type governPhase int
 
 const (
 	phaseObserve governPhase = iota
 	phaseDecide
 	phaseNetwork // not inherited by a called agent: see adoptGovernance
+	phaseAsk     // after every deny; one for the whole chain: see addAsker
 	phaseMask
 	phaseTruncate
 	phaseRecord
@@ -181,13 +231,26 @@ type governor struct {
 	install func(*core.Agent)
 }
 
-// adoptGovernance puts r, just built to be called by caller, under the hooks of
-// the whole chain. The network policies of the callers are left out: Build gave
-// them to r already, since only r knows the host of its MCP servers.
-func (r *Runtime) adoptGovernance(caller *Runtime) {
+// adoptGovernance puts r, just built to be called, under the hooks of the whole
+// chain. The network policies of the callers are left out: Build gave them to r
+// already, since only r knows the host of its MCP servers. Their askers join r's,
+// and unless the caller's manifest lists r, which authorizes it, a tool the caller
+// does not have needs a request.
+func (r *Runtime) adoptGovernance(listed bool) {
+	caller := r.caller // acting may be further down than r: r's askers go to the agents it calls
+	askers := slices.Clone(caller.askers)
+	if !listed {
+		// r's manager and not the caller's, which may remember another tool with
+		// the same name.
+		askers = append(askers, asker{r.permission, func(acting *Runtime, name string) bool {
+			return !sameTool(caller, acting, name)
+		}})
+	}
+	r.askers = append(askers, r.askers...)
+
 	var all []governor
 	for _, g := range caller.governance {
-		if g.phase != phaseNetwork {
+		if g.phase != phaseNetwork && g.phase != phaseAsk {
 			all = append(all, g)
 		}
 	}

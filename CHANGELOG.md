@@ -19,7 +19,9 @@ library.
   that manifest with its own prompt, model, tools, workspace and limits; its name and description
   come from the file when they are not written. The file is read at every delegation. A `deny` of any
   caller holds for the agent it calls, whose own policy holds too, and the run stays in the caller's
-  journal. An agent already running in the chain cannot be called again, and the strictest
+  journal. A call that several agents of the chain set to `ask` makes one request. An agent that the
+  caller's manifest does not list needs a request also to use a tool with a risk that the caller does
+  not have. An agent already running in the chain cannot be called again, and the strictest
   `limits.subagent_depth` wins. For library users, `app.WithAgents` gives `app.Build` a source of
   agents to offer beyond those in the manifest.
 - **Hosted MCP servers.** A `capabilities.mcp` entry with `url` speaks Streamable HTTP, falling
@@ -257,6 +259,8 @@ library.
 - **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
   in all, waits for a permission included. The timeout still limits each tool the subagent uses;
   `limits.max_duration` and `limits.max_iterations` bound the delegation.
+- **A denied host is refused before any request.** A tool set to `ask` whose host `policy.network`
+  denies no longer asks for permission first.
 - **Breaking: hosted MCP servers are network tools.** The tools of a server with `url` default to
   the `network` risk level (they were `execute`). With a `policy.network.allow` list, the server's
   host must be on it: a manifest that worked before without it now fails `mani validate`. A server

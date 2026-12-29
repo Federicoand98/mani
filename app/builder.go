@@ -82,7 +82,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 
 	var inherited []manifest.NetworkSpec
 	if o.caller != nil {
-		rt.called, inherited = true, o.caller.networks
+		rt.caller, inherited = o.caller, o.caller.networks
 	}
 	rt.path, rt.agents, rt.build = spec.Path, o.agents, Build
 	// i subagent vanno noti PRIMA di costruire il tool delegate (gli servono i nomi per l'enum)
@@ -90,6 +90,12 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 	rt.subagents = make(map[string]manifest.SubagentSpec, len(subagents))
 	for _, sa := range subagents {
 		rt.subagents[sa.Name] = sa
+	}
+
+	for _, sa := range spec.Capabilities.Subagents {
+		if sa.File != "" {
+			rt.listed = append(rt.listed, sa.File)
+		}
 	}
 
 	deps := ToolDeps{
@@ -125,10 +131,12 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 		if err := rt.addTool(t, fmt.Sprintf("capabilities.tools[%d]", i)); err != nil {
 			return nil, fmt.Errorf("build: %w", err)
 		}
+		if ref.IsSubprocess() {
+			rt.defineTool(t.Name(), subprocessDef{ref, ws})
+		} else {
+			rt.defineTool(t.Name(), "built-in")
+		}
 	}
-
-	// 2. policy
-	registerToolsPolicy(rt, spec.Policy.Tools)
 
 	// 3. output schema (terminal tool `respond`)
 	sysPrompt := spec.Identity.Prompt
@@ -198,6 +206,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 	if len(spec.Policy.Network.Allow) > 0 || len(spec.Policy.Network.Deny) > 0 {
 		RegisterNetworkPolicy(rt, spec.Policy.Network)
 	}
+	registerToolsPolicy(rt, spec.Policy.Tools) // last: it may ask, which no deny may follow
 
 	// After the redaction rules: see RegisterToolOutputTruncation.
 	RegisterToolOutputTruncation(rt, DefaultToolOutputLimit)
@@ -374,25 +383,31 @@ func mergeConfig(base config.Config, spec manifest.Spec) config.Config {
 	return c
 }
 
+// subprocessDef tells two subprocess tools apart. The workspace counts: the
+// command runs there, and may be a file of it.
+type subprocessDef struct {
+	ref       manifest.ToolRef
+	workspace string
+}
+
 // registerToolsPolicy installs policy.tools: allow, ask or deny per tool name.
 func registerToolsPolicy(rt *Runtime, policy map[string]manifest.RiskPolicy) {
 	rt.permission = NewPermissionManager()
 	rt.permission.record = rt.recordPermission
-	mgr := rt.permission // children share the parent's manager: one AllowAlways, one journal
-	rt.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(manifestPolicyHook(policy, mgr, rt)) })
+	rt.govern(phaseDecide, func(a *core.Agent) { a.AddPreToolUseHook(denyHook(policy, rt)) })
+	// children share the parent's manager: one AllowAlways, one journal
+	rt.addAsker(asker{rt.permission, func(_ *Runtime, toolName string) bool {
+		return resolvePolicy(policy, toolName) == manifest.RiskPolicyAsk
+	}})
 }
 
-func manifestPolicyHook(policy map[string]manifest.RiskPolicy, mgr *PermissionManager, rt *Runtime) core.PreToolUseHook {
-	return func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
-		switch resolvePolicy(policy, toolName) {
-		case manifest.RiskPolicyDeny:
-			rt.recordGovernance(ctx, "deny", toolName, "permission")
-			return fmt.Errorf("permission: tool %q denied", toolName)
-		case manifest.RiskPolicyAsk:
-			return mgr.check(ctx, toolName, level, input)
-		default:
+func denyHook(policy map[string]manifest.RiskPolicy, rt *Runtime) core.PreToolUseHook {
+	return func(ctx context.Context, toolName string, _ core.RiskLevel, _ map[string]any) error {
+		if resolvePolicy(policy, toolName) != manifest.RiskPolicyDeny {
 			return nil
 		}
+		rt.recordGovernance(ctx, "deny", toolName, "permission")
+		return fmt.Errorf("permission: tool %q denied", toolName)
 	}
 }
 

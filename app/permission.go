@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/Federicoand98/mani/core"
@@ -76,15 +77,26 @@ func NewPermissionManager() *PermissionManager {
 	}
 }
 
+func (m *PermissionManager) remembers(toolName string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.alwaysAllowed[toolName]
+}
+
 func (m *PermissionManager) check(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
-	if level == core.RiskNone {
+	return checkAll(ctx, []*PermissionManager{m}, toolName, level, input)
+}
+
+// checkAll makes one request for all of ms, the managers that want one for this
+// call, the acting agent's last. It is skipped only when every one of them was
+// told AllowAlways, and a new AllowAlways holds for them all.
+func checkAll(ctx context.Context, ms []*PermissionManager, toolName string, level core.RiskLevel, input map[string]any) error {
+	if level == core.RiskNone || len(ms) == 0 {
 		return nil
 	}
 
-	m.mu.Lock()
-	allowed := m.alwaysAllowed[toolName]
-	m.mu.Unlock()
-	if allowed {
+	m := ms[len(ms)-1] // records the Decision
+	if !slices.ContainsFunc(ms, func(m *PermissionManager) bool { return !m.remembers(toolName) }) {
 		m.note(ctx, toolName, AllowRemembered, "")
 		return nil
 	}
@@ -113,9 +125,11 @@ func (m *PermissionManager) check(ctx context.Context, toolName string, level co
 		m.note(ctx, toolName, d, origin)
 		switch d {
 		case AllowAlways:
-			m.mu.Lock()
-			m.alwaysAllowed[toolName] = true
-			m.mu.Unlock()
+			for _, m := range ms {
+				m.mu.Lock()
+				m.alwaysAllowed[toolName] = true
+				m.mu.Unlock()
+			}
 			return nil
 		case AllowOnce, AllowRemembered:
 			return nil
