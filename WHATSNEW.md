@@ -25,6 +25,3 @@ Notes for the people who use mani, newest first. The full list of changes is in 
   provider, next to Ollama, OpenAI, Anthropic, OpenRouter and GitHub Copilot.
 - **Long chats keep going.** When a conversation grows too long for the model, older turns are
   summarized instead of failing.
-- **Safer commands.** On Linux and macOS, the commands an agent runs are fenced in: they can
-  only change files in the agent's workspace, cannot read your home folder and stay offline unless
-  you allow it. On Windows they run as before, and mani tells you so.
