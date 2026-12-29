@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,6 +51,7 @@ context:
   window: 128000
   inject: false
   compaction: { enabled: false, keep: 5 }
+  notes: { enabled: true, path: ./notes/night }
 
 output:
   schema:
@@ -113,7 +115,7 @@ observability:
 	}
 	// 3. context
 	if s.Context.Window != 128000 || s.Context.Inject || s.Context.Compaction.Enabled ||
-		s.Context.Compaction.Keep != 5 {
+		s.Context.Compaction.Keep != 5 || s.Context.Notes != (NotesSpec{Enabled: true, Path: "./notes/night"}) {
 		t.Errorf("context: %+v", s.Context)
 	}
 	// 4. output
@@ -292,6 +294,9 @@ func TestDefaultSpec_Values(t *testing.T) {
 	if !s.Context.Compaction.Enabled || s.Context.Compaction.Keep != 20 {
 		t.Errorf("compaction default: %+v", s.Context.Compaction)
 	}
+	if s.Context.Notes.Enabled {
+		t.Error("context.notes must be off by default")
+	}
 	if !s.Observability.Tracing {
 		t.Error("observability.tracing deve essere true di default")
 	}
@@ -451,6 +456,11 @@ func TestExamples_AllLoad(t *testing.T) {
 			// someone will copy it.
 			if w := spec.Warnings(); len(w) > 0 {
 				t.Errorf("loads with warnings: %q", w)
+			}
+			// It reports only what is new: Notes last, a persistent memory does not.
+			if name(p) == "queue.yaml" && (!spec.Context.Notes.Enabled ||
+				slices.ContainsFunc(spec.Run.Triggers, func(tr TriggerSpec) bool { return tr.Memory == "persistent" })) {
+				t.Error("want context.notes in place of memory: persistent")
 			}
 		})
 	}
@@ -801,5 +811,28 @@ func TestTriggerSpec_HookPath(t *testing.T) {
 	}
 	if got := (TriggerSpec{Path: "/deploy"}).HookPath(); got != "/deploy" {
 		t.Errorf("HookPath() = %q", got)
+	}
+}
+
+func TestSpec_NotesPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, file string
+		want             string
+	}{
+		{"Night", "data/mine", "a.yaml", "data/mine"},
+		{"Night", "", "a.yaml", filepath.Join("notes", "night")},
+		{"Disk  &  Memory_2 v-1", "", "", filepath.Join("notes", "disk-memory_2-v-1")},
+		{"a/../../b", "", "", filepath.Join("notes", "a-b")},
+		{"", "", filepath.Join("agents", "Disk Watch.yaml"), filepath.Join("notes", "disk-watch")},
+		{"", "", "", ""},
+	} {
+		byFile := Spec{Identity: IdentitySpec{Name: tc.name}, File: tc.file, Context: ContextSpec{Notes: NotesSpec{Enabled: true, Path: tc.path}}}
+		byPath := byFile
+		byPath.File, byPath.Path = "", tc.file
+		for _, s := range []Spec{byFile, byPath} {
+			if got := s.NotesPath(); got != tc.want {
+				t.Errorf("name %q, path %q, File %q, Path %q: %q, want %q", tc.name, tc.path, s.File, s.Path, got, tc.want)
+			}
+		}
 	}
 }

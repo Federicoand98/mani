@@ -11,7 +11,7 @@ required.
 |---|---|---|
 | `identity` | who thinks? | provider, model, prompt |
 | `capabilities` | what can it do? | tools, MCP servers, subagents, workspace |
-| `context` | what does it see and remember? | window, compaction, injection |
+| `context` | what does it see and remember? | window, compaction, injection, notes |
 | `output` | what does it return? | the response schema |
 | `policy` | what is it allowed to do? | per-tool permissions, rules, redaction, network |
 | `limits` | how much may it consume? | tokens, calls, duration, timeouts |
@@ -236,6 +236,7 @@ context:
   window: 0                      # no additional manifest ceiling
   inject: true                   # pull AGENTS.md into the system prompt; false leaves only that out
   compaction: { enabled: true, keep: 20 }
+  notes: { enabled: false }      # files the agent keeps from one run to the next
 ```
 
 Without a `mode`, this is the legacy trim: before each call it keeps the last `keep` messages.
@@ -319,6 +320,50 @@ If the known limit is shared instead, use `context_window`. `MANI_CONTEXT_WINDOW
 the active model's shared ceiling; `MANI_MAX_OUTPUT_TOKENS` overrides requested output.
 Ollama managed calls set `options.num_ctx` and `options.num_predict` explicitly; an input-only
 manual cap is insufficient unless a shared window can also be discovered.
+
+### `context.notes`
+
+```yaml
+context:
+  notes:
+    enabled: true                # default false
+    path: notes/watchdog         # default notes/<agent>
+```
+
+Notes are Markdown files the agent writes in one run and finds again in the next, even after mani
+restarts. With `enabled: true` the agent gets two tools, [`notes_read` and
+`notes_write`](../tools/#notes_read-and-notes_write); do not declare them in `capabilities.tools`.
+They work without `read` and `write`, and only in the notes folder.
+
+| Key | Type | Default | |
+|---|---|---|---|
+| `enabled` | boolean | `false` | turns notes on |
+| `path` | string | `notes/<agent>` | the folder; allowed only with `enabled: true` |
+
+- **The index.** `NOTES.md` is put in the system message at every model call, also with
+  `inject: false`. The agent opens the other files when it needs them.
+- **The folder.** A relative `path` counts from the folder mani is started in, like
+  `observability.journal.path`. The default comes from `identity.name`, in lowercase and with
+  anything but letters, digits, `-` and `_` turned into `-`, or from the name of the file when the
+  agent has no name. Renaming the agent changes the default folder: write `path` to keep it.
+- **Sharing.** Two manifests that name the same folder share the notes.
+- **Limits.** `NOTES.md` 8 KiB, any other file 32 KiB, the folder 100 files and 1 MiB. A write over a
+  limit fails and tells the agent to shorten or delete; mani never deletes a note. An index made
+  larger by hand reaches the model cut, with a warning.
+- **Policy.** `policy.tools` names the two tools like any other: `notes_write: deny` makes notes
+  read-only, `ask` asks before each write. `policy.redact` also masks what is written to a note.
+- **Subagents.** One written in the manifest does not get the index, and has the two tools if it
+  inherits them or lists them in `tools`. One cited with `agent` has the notes of its own manifest.
+- **Batch and flows.** Notes are read-only in `mani batch` and in a flow: records running in
+  parallel would make them random.
+
+{{< callout type="warning" >}}
+  What an agent writes in one run reaches the model in the next, so text it took from a web page or
+  a webhook could try to give it orders later. The index is delimited and presented as data, not as
+  instructions: this reduces the risk of prompt injection, it does not remove it. Every write is a
+  tool call, which the journal records when it is enabled, and the notes are plain files you can read and correct. Also, `write`,
+  `edit`, `delete` and `bash` reach the notes without these limits when the folder is inside the workspace.
+{{< /callout >}}
 
 ## `output`
 
@@ -445,7 +490,8 @@ In `mani web`, a triggered run that hits an `ask` waits in Approvals until you d
 expired. `mani run` has no one to ask, so it denies the call at once.
 
 Each trigger starts with fresh memory. Add `memory: persistent` to a trigger that should remember
-its previous runs, and give it a `name` so that memory has a stable identity.
+its previous runs, and give it a `name` so that memory has a stable identity. That memory is lost when
+the process stops; [`context.notes`](#contextnotes) is not.
 
 ## `observability`
 

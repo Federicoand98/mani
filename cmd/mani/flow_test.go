@@ -778,3 +778,58 @@ func TestValidate_BrokenFlowIsAUsageError(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", res.code, res.stderr)
 	}
 }
+
+// Records run in parallel, so their agents read the notes and do not write them (M9-14).
+func TestNotes_AreReadOnlyInBatchAndFlow(t *testing.T) {
+	for name, args := range map[string][]string{
+		"batch": {"batch", "--config", "agent.yaml"},
+		"flow":  {"run", "--config", "f.flow.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			llm := newFakeLLM(t)
+			llm.message = func(req fakeRequest) map[string]any {
+				call := map[string]any{"name": "notes_write", "arguments": map[string]any{"name": "NOTES.md", "action": "replace", "content": "new"}}
+				if req.Messages[len(req.Messages)-1].Role == "tool" {
+					call = map[string]any{"name": "respond", "arguments": map[string]any{"label": "ok"}}
+				}
+				return map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{{"function": call}}}
+			}
+			notes := t.TempDir()
+			index := filepath.Join(notes, "NOTES.md")
+			if err := os.WriteFile(index, []byte("seen before"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			agent := strings.Replace(fmt.Sprintf(schemaManifest, filepath.Join(t.TempDir(), "runs")),
+				"  inject: false\n", "  inject: false\n  notes: { enabled: true, path: '"+notes+"' }\n", 1)
+			dir := project(t, map[string]string{"agent.yaml": agent, "in.jsonl": `{"id":"a","task":"one"}`, "f.flow.yaml": `
+flow: noted
+about: "an agent with notes"
+input: "one task per line"
+steps:
+  - step: label
+    does: "labels"
+    agent: agent.yaml
+    for_each: input
+result: label
+`})
+			args[2] = filepath.Join(dir, args[2])
+			if res := runMani(t, cliHome(t, llm.srv.URL), append(args, "--in", filepath.Join(dir, "in.jsonl"))...); res.code != 0 {
+				t.Fatalf("exit %d\n%s", res.code, res.stderr)
+			}
+
+			var last fakeRequest
+			if err := json.Unmarshal([]byte(llm.lastBody()), &last); err != nil || len(last.Messages) < 2 {
+				t.Fatalf("last request = %s, %v", llm.lastBody(), err)
+			}
+			if got := last.Messages[0].Content; !strings.Contains(got, "seen before") {
+				t.Errorf("the index is not in the system message:\n%s", got)
+			}
+			if got := last.Messages[len(last.Messages)-1].Content; !strings.Contains(got, "read-only") {
+				t.Errorf("notes_write = %q, want an error that says read-only", got)
+			}
+			if got, err := os.ReadFile(index); string(got) != "seen before" || err != nil {
+				t.Errorf("the index is now %q, %v", got, err)
+			}
+		})
+	}
+}

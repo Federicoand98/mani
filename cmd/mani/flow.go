@@ -297,13 +297,14 @@ func (r *flowRun) mapRecords(ctx context.Context, recs []record, jobs int, fn fu
 	return started, int(nFailed.Load())
 }
 
-// build loads the step's manifestPath and makes its Runtime
+// build loads the step's manifestPath and makes its Runtime. Records run in
+// parallel, so its Notes are read-only.
 func (r *flowRun) build(ctx context.Context, manifestPath string) (*app.Runtime, error) {
 	spec, err := manifest.Load(manifestPath)
 	if err != nil {
 		return nil, err
 	}
-	return app.Build(ctx, spec)
+	return app.Build(ctx, spec, app.WithReadOnlyNotes())
 }
 
 // runOne executes one task on a fresh session: a task is a function, not a

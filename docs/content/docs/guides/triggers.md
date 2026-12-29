@@ -70,6 +70,29 @@ A trigger starts with fresh memory by default: every firing is independent. Add
 `memory: persistent` and the trigger remembers its previous runs, which is what you want for
 "tell me what changed since last time" and wrong for anything else.
 
+That memory is the conversation of the trigger's earlier runs, kept in the process: it is lost when
+mani restarts, and it grows with every run. For an agent that must not repeat itself across
+restarts, use notes:
+
+```yaml
+context:
+  notes:
+    enabled: true
+    path: notes/watchdog
+```
+
+The agent writes what is worth remembering in Markdown files, and finds the index of them at the
+next run, whichever trigger starts it. Say in the prompt what to write down, for example "report only what is not in your
+notes yet, then note it".
+
+| Use | When |
+|---|---|
+| `context.notes` | what was already reported, decisions, facts that must survive a restart |
+| `memory: persistent` | a trigger that continues its own conversation while mani stays up |
+
+Notes come back to the model as data, but what an agent copied into them from outside can still
+influence it: see the [limits of notes](../../reference/manifest/#contextnotes).
+
 ## Webhooks
 
 Every webhook trigger shares one listener on `addr`, and gets its own route from `path` (default

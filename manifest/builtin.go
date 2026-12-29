@@ -25,6 +25,12 @@ func IsBuiltinTool(name string) bool {
 	return builtin[name]
 }
 
+// isNotesTool reports whether name is a tool that comes with context.notes: it is
+// not declared, so it is not built in.
+func isNotesTool(name string) bool {
+	return name == "notes_read" || name == "notes_write"
+}
+
 // BuiltinTools returns the built-in names, sorted: the list error messages show.
 func BuiltinTools() []string {
 	builtinMu.RLock()

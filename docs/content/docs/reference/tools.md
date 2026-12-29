@@ -4,7 +4,8 @@ description: The tools mani ships with, their arguments, their risk levels and t
 weight: 4
 ---
 
-Declare a tool to enable it. Nothing is implicit, including `planning` and `delegate`:
+Declare a tool to enable it. Nothing is implicit, including `planning` and `delegate`. The one
+exception is the pair of notes tools, which come with `context.notes`:
 
 ```yaml
 capabilities:
@@ -27,6 +28,8 @@ and journal records all use the same word.
 | [`bash`](#bash) | execute | `command` |
 | [`planning`](#planning) | none | the agent's own checklist |
 | [`delegate`](#delegate) | none | `task`, and `agent` when subagents are named |
+| [`notes_read`](#notes_read-and-notes_write) | none | `name`, optional; only with `context.notes` |
+| [`notes_write`](#notes_read-and-notes_write) | write | `name`, `action`, `content`; only with `context.notes` |
 
 ## The workspace
 
@@ -177,6 +180,30 @@ parent can write; without `tools` it has all of the parent's except `delegate`. 
 permission applies. In a `mani web` chat, `agent` also offers the other agents of the folder.
 `limits.subagent_depth` (default 5) caps nesting. See the
 [delegation guide](../../guides/delegation/).
+
+## notes_read and notes_write
+
+Both come with [`context.notes`](../manifest/#contextnotes) and are not declared in
+`capabilities.tools`. They work only on the Markdown files directly in the notes folder: no
+subfolders, and links are refused.
+
+`notes_read` without a `name` lists the files, their sizes and the space used; with one it returns
+the file.
+
+```json
+{ "name": "disk-alerts.md" }
+```
+
+`notes_write` changes one file. `action` is `replace` (the whole file, created if missing), `append`
+(on a new line at the end) or `delete`, which takes no `content`.
+
+```json
+{ "name": "NOTES.md", "action": "append", "content": "- 2026-03-02: /var at 91%, reported" }
+```
+
+A write over a limit fails, and the error says how much space is used. `policy.redact` masks the
+text before it reaches the file. In `mani batch` and in flows `notes_write` always fails: notes are
+read-only there.
 
 ## Adding your own
 

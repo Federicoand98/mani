@@ -19,8 +19,12 @@ func TestTemplates_AreValidAndCommented(t *testing.T) {
 			if tp.Text == "" {
 				t.Fatal("no file for this template")
 			}
-			if _, ps := manifest.Check([]byte(tp.Text), t.TempDir()); len(ps) > 0 {
+			spec, ps := manifest.Check([]byte(tp.Text), t.TempDir())
+			if len(ps) > 0 {
 				t.Errorf("problems: %+v", ps)
+			}
+			if tp.Name == "monitor" && !spec.Context.Notes.Enabled {
+				t.Error("context.notes is off: it cannot tell what it already reported")
 			}
 			if !strings.Contains(tp.Text, "# who thinks?") {
 				t.Error("missing the block comments")

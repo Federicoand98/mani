@@ -191,3 +191,52 @@ func TestCheck_MCPRemoteFieldsDecoded(t *testing.T) {
 		t.Errorf("decoded entry = %+v", got)
 	}
 }
+
+// context.notes (M9-9, M9-10, M9-16) and the names of its tools, which exist
+// only with it. The head takes lines 1-4.
+func TestCheck_Notes(t *testing.T) {
+	const (
+		head     = "identity:\n  name: demo\n  provider: ollama\n  model: m\n"
+		on       = "context:\n  notes: { enabled: true }\n"
+		script   = "capabilities:\n  tools:\n    - name: notes_write\n      command: ./x\n      schema: { type: object }\n"
+		builtin  = "capabilities:\n  tools:\n    - name: notes_read\n"
+		subagent = "capabilities:\n  tools: [delegate]\n  subagents:\n    - name: sub\n      description: d\n      tools: [notes_read, notes_write]\n"
+	)
+	for _, c := range []struct {
+		name, yaml string
+		path       string
+		line       int // 0 = no problems
+		text       string
+	}{
+		{"on", on, "", 0, ""},
+		{"on with a path", "context:\n  notes: { enabled: true, path: data }\n", "", 0, ""},
+		{"blank path", "context:\n  notes:\n    enabled: true\n    path: '  '\n", "context.notes.path", 8, "context.notes.path"},
+		{"path alone", "context:\n  notes:\n    path: data\n", "context.notes.path", 7, "enabled"},
+		{"path with enabled: false", "context:\n  notes:\n    enabled: false\n    path: data\n", "context.notes.path", 8, "enabled"},
+		{"typo", "context:\n  notes:\n    enabld: true\n", "", 7, "enabld"},
+		{"a script with the name, off", script, "", 0, ""},
+		{"a script with the name, on", script + on, "capabilities.tools[0].name", 7, "notes_write"},
+		{"declared as a built-in, off", builtin, "capabilities.tools[0]", 7, "context.notes"},
+		{"declared as a built-in, on", builtin + on, "capabilities.tools[0]", 7, "context.notes"},
+		{"tools of a subagent, on", subagent + on, "", 0, ""},
+		{"tools of a subagent, off", strings.Replace(subagent, "notes_read, ", "", 1), "capabilities.subagents[0].tools", 10, "notes_write"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, ps := Check([]byte(head+c.yaml), t.TempDir())
+			if c.line == 0 {
+				if len(ps) != 0 {
+					t.Errorf("problems %+v, want none", ps)
+				}
+				return
+			}
+			if len(ps) != 1 || ps[0].Path != c.path || ps[0].Line != c.line || !strings.Contains(ps[0].Message, c.text) {
+				t.Errorf("problems %+v, want one at %q line %d containing %q", ps, c.path, c.line, c.text)
+			}
+		})
+	}
+	for _, name := range BuiltinTools() {
+		if strings.HasPrefix(name, "notes_") {
+			t.Errorf("%s is listed among the built-ins, which any manifest may declare", name)
+		}
+	}
+}

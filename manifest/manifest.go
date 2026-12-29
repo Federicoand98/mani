@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -97,6 +98,13 @@ type ContextSpec struct {
 	Window     int           `yaml:"window"`
 	Inject     bool          `yaml:"inject"`
 	Compaction CompactionCfg `yaml:"compaction"`
+	Notes      NotesSpec     `yaml:"notes"`
+}
+
+// NotesSpec is a folder of Markdown files the agent finds again in the next run.
+type NotesSpec struct {
+	Enabled bool   `yaml:"enabled"`
+	Path    string `yaml:"path"` // "" = see Spec.NotesPath
 }
 
 type CompactionCfg struct {
@@ -241,6 +249,29 @@ func Default() Spec {
 		},
 		Observability: ObservabilitySpec{Tracing: true},
 	}
+}
+
+var notInFolder = regexp.MustCompile(`[^\p{L}\p{N}_-]+`)
+
+// NotesPath is the folder of the agent's Notes: context.notes.path, or
+// notes/<agent> from its name or, without one, from the name of its file. It is
+// "" for an agent that has neither.
+func (s Spec) NotesPath() string {
+	if s.Context.Notes.Path != "" {
+		return s.Context.Notes.Path
+	}
+	file := cmp.Or(s.File, s.Path)
+	for _, name := range []string{s.Identity.Name, strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))} {
+		folder := strings.Trim(notInFolder.ReplaceAllString(strings.ToLower(name), "-"), "-")
+		if folder == "" {
+			continue
+		}
+		if !filepath.IsLocal(folder) { // a device on Windows, such as con
+			folder = "agent-" + folder
+		}
+		return filepath.Join("notes", folder)
+	}
+	return ""
 }
 
 func Load(path string) (Spec, error) {
