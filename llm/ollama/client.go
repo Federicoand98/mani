@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -259,9 +260,9 @@ func mapOllamaResponseToLLM(resp ollamaResponse) core.LLMResponse {
 		blocks = append(blocks, core.TextBlock{Text: resp.Message.Content})
 	}
 
-	for i, tc := range resp.Message.ToolCalls {
+	for _, tc := range resp.Message.ToolCalls {
 		blocks = append(blocks, core.ToolUseBlock{
-			ID:    fmt.Sprintf("call_%d", i),
+			ID:    "call_" + rand.Text(), // Ollama gives none; one conversation must not repeat it
 			Name:  tc.Function.Name,
 			Input: tc.Function.Arguments,
 		})

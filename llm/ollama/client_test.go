@@ -233,8 +233,10 @@ func TestMapOllamaResponseToLLM_ToolUse(t *testing.T) {
 	if tub.Name != "read_file" {
 		t.Errorf("nome atteso 'read_file', ottenuto %q", tub.Name)
 	}
-	if tub.ID != "call_0" {
-		t.Errorf("ID atteso 'call_0', ottenuto %q", tub.ID)
+	// A later reply of the same conversation must not reuse the id.
+	again := mapOllamaResponseToLLM(resp).Content[0].(core.ToolUseBlock)
+	if tub.ID == "" || tub.ID == again.ID {
+		t.Errorf("IDs of two replies = %q and %q, want them set and different", tub.ID, again.ID)
 	}
 	if tub.Input["path"] != "main.go" {
 		t.Errorf("input path atteso 'main.go', ottenuto %v", tub.Input["path"])
