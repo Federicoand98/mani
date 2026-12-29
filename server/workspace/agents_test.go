@@ -140,6 +140,27 @@ func TestAgents_CheckReportsLines(t *testing.T) {
 	}
 }
 
+// Two agents that cite each other: the text in the editor counts, not the
+// broken version of it still on disk.
+func TestAgents_CheckTakesTheUnsavedTextInACircle(t *testing.T) {
+	f := newFixture(t)
+	agent := func(name, cites, duration string) string {
+		return "identity: { name: " + name + ", description: d, provider: ollama, model: m }\n" +
+			"capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: " + cites + "\n" +
+			"limits:\n  max_duration: " + duration + "\n"
+	}
+	for name, text := range map[string]string{"a.yaml": agent("a", "./b.yaml", "soon"), "b.yaml": agent("b", "./a.yaml", "1m")} {
+		if err := os.WriteFile(filepath.Join(f.dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var res CheckResult
+	f.do("POST", "/api/agents/check", `{"text":`+quote(agent("a", "./b.yaml", "1m"))+`,"path":"a.yaml"}`, &res)
+	if len(res.Problems) != 0 {
+		t.Errorf("problems = %+v, want none", res.Problems)
+	}
+}
+
 func TestResolve_StaysInsideTheWorkingDirectory(t *testing.T) {
 	f := newFixture(t)
 	s := New(Options{Dir: f.dir})

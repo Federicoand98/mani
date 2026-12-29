@@ -161,6 +161,8 @@
 					const parent = path.slice(0, 3);
 					if (typeof m.get(parent) === 'string') m.set(parent, { name: m.str(parent) });
 				}
+				// Emptying the only field of a subagent must not remove the subagent.
+				if (value === '' && path[1] === 'subagents' && path.length === 4) return m.clear(path);
 				patch(m, path, value);
 			};
 			const candidate = new Manifest(ed.text);
@@ -205,6 +207,11 @@
 		}
 	}
 
+	/** A field an agent file replaces still shows while it holds something to fix. */
+	function filled(path: Path): boolean {
+		void ed.rev;
+		return !!errors[key(path)] || ed.list(path).length > 0 || ed.str(path) !== '';
+	}
 	function display(path: Path, kind: Kind): string | number {
 		void ed.rev;
 		if (drafts[key(path)] !== undefined) return drafts[key(path)];
@@ -638,14 +645,17 @@
 		<div id="setup-tools-subagents" class="pane" role="tabpanel" aria-labelledby="setup-tab-tools-subagents" hidden={toolsTab !== 'subagents'}>
 			{#each ed.list(['capabilities', 'subagents']) as _, index (index)}
 				{@const p = ['capabilities', 'subagents', index]}
+				{@const file = ed.str([...p, 'agent'])}
 				<div class="entry" data-path={pathText(p)}>
 					<div class="entry-head"><strong>{ed.str([...p, 'name']) || 'Subagent'}</strong><button type="button" class="btn ghost small remove" onclick={() => remove(['capabilities', 'subagents'], index)}>Remove subagent</button></div>
 					<div class="fields">
 						{@render field([...p, 'name'], 'Name')}
 						{@render field([...p, 'description'], 'Description')}
-						{@render field([...p, 'model'], 'Model', 'text', 'Inherit agent model')}
-						{@render field([...p, 'tools'], 'Tools (JSON)', 'array', '["read", "grep"]')}
-						{@render field([...p, 'prompt'], 'Instructions', 'textarea')}
+						{@render field([...p, 'agent'], t.subagents.agentFile, 'text', t.subagents.agentFileExample)}
+						<!-- The file has its own model, tools and prompt: one written here too is a problem to fix. -->
+						{#if !file || filled([...p, 'model'])}{@render field([...p, 'model'], 'Model', 'text', 'Inherit agent model')}{/if}
+						{#if !file || filled([...p, 'tools'])}{@render field([...p, 'tools'], 'Tools (JSON)', 'array', '["read", "grep"]')}{/if}
+						{#if !file || filled([...p, 'prompt'])}{@render field([...p, 'prompt'], 'Instructions', 'textarea')}{/if}
 					</div>
 				</div>
 			{:else}<span class="empty">No subagents.</span>{/each}

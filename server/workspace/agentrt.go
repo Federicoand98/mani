@@ -107,7 +107,7 @@ func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, fu
 		delete(a.m, rel)
 	}
 
-	spec, problems := manifest.Check(data, filepath.Dir(abs))
+	spec, problems := manifest.CheckFile(data, abs)
 	if len(problems) > 0 {
 		return nil, nil, fmt.Errorf("the agent %s has %d problem(s), first: %s; fix it in the editor", rel, len(problems), problems[0].Message)
 	}

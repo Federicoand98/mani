@@ -492,6 +492,10 @@ export const en = {
 		required: (what: string) => `Enter the ${what}.`,
 		badUrl: 'Enter an address like http://localhost:11434.'
 	},
+	subagents: {
+		agentFile: 'Agent file',
+		agentFileExample: './reviewer.yaml'
+	},
 	mcp: {
 		location: 'Server location',
 		local: 'Local',

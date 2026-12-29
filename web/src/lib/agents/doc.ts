@@ -275,6 +275,15 @@ export class Manifest {
 	}
 
 	/** Deletes a key or a list item, and the maps it leaves empty, so no `policy:` stays behind. */
+	/** Empties a text field but keeps its key when it is the only one, so the entry around it stays. */
+	clear(path: Path): void {
+		const parent = this.doc.getIn(path.slice(0, -1), true);
+		const node = this.doc.getIn(path, true);
+		if (!isMap(parent) || parent.items.length > 1 || !isScalar(node) || node.type?.startsWith('BLOCK')) return this.delete(path);
+		const [start, end] = rangeOf(node as Node);
+		this.splice(start, end, "''");
+	}
+
 	delete(path: Path): void {
 		if (!this.doc.hasIn(path)) return;
 		const parentPath = path.slice(0, -1);

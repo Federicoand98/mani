@@ -58,6 +58,39 @@ test('a problem is listed and Fix leads to its field', async ({ page, mani }) =>
 	await expect(page.getByLabel('Run timeout')).toBeVisible();
 });
 
+test('a subagent can be another agent file, and a wrong path is a problem on its line', async ({ page, mani }) => {
+	seed(mani.home);
+	const lead = `identity:
+  name: lead
+  provider: ollama
+  model: qwen3.5:9b
+capabilities:
+  tools: [delegate]
+  subagents:
+    - agent: ./missing.yaml
+`;
+	const file = seed(mani.home, 'agents/lead.yaml', lead);
+	await page.goto(mani.link);
+	await page.goto(mani.url + '/agents/agents/lead.yaml?block=capabilities.subagents');
+	await page.getByRole('tab', { name: 'Tools', exact: true }).click();
+	await page.getByRole('tab', { name: 'Subagents', exact: true }).click();
+	await expect(page.getByText(/missing\.yaml.*file not found/).first()).toBeVisible();
+	const entry = page.locator('[data-path="capabilities.subagents[0]"]');
+	await expect(entry.getByLabel('Agent file')).toBeVisible();
+	await expect(entry.getByLabel('Instructions')).toHaveCount(0);
+
+	await entry.getByLabel('Agent file').fill('./reviewer.yaml');
+	// The reviewer has no description of its own: the entry must say what it is for.
+	await expect(page.getByText(/"reviewer": description required/).first()).toBeVisible();
+	await entry.getByLabel('Description').fill('Reviews a diff');
+	await expect(page.getByText(/description required/)).toHaveCount(0);
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	expect(readFileSync(file, 'utf8')).toBe(
+		lead.replace('./missing.yaml\n', './reviewer.yaml\n      description: Reviews a diff\n')
+	);
+});
+
 test('the form and the YAML tab show the same file', async ({ page, mani }) => {
 	seed(mani.home);
 	await page.goto(mani.link);

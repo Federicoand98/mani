@@ -148,7 +148,7 @@ func runValidate(ctx context.Context, args []string) error {
 		return usagef("%v", err)
 	}
 	// Every problem, not just the first: fixing one at a time is a loop of runs.
-	spec, problems := manifest.Check(data, filepath.Dir(*configPath))
+	spec, problems := manifest.CheckFile(data, *configPath)
 	if len(problems) > 0 {
 		var b strings.Builder
 		fmt.Fprintf(&b, "%s: %d problem", *configPath, len(problems))

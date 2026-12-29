@@ -27,6 +27,14 @@ type daemonOptions struct {
 
 // Build builds a new Runtime from the given manifest.Spec.
 func Build(ctx context.Context, spec manifest.Spec) (_ *Runtime, err error) {
+	// Temporary, until delegate can run another manifest (M8.5-3): without this
+	// the subagent would run with the caller's model and tools, and no prompt.
+	for i, sa := range spec.Capabilities.Subagents {
+		if sa.Agent != "" {
+			return nil, fmt.Errorf("build: capabilities.subagents[%d].agent %q: running another manifest as a subagent is not supported yet", i, sa.Agent)
+		}
+	}
+
 	base, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("build: config: %w", err)

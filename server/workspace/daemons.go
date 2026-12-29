@@ -168,7 +168,7 @@ func (h *daemonHost) start(rel, abs string, data []byte, v string, gen int, paus
 		return nil
 	}
 	e := &hosted{version: v, gen: gen, paused: paused}
-	spec, problems := manifest.Check(data, filepath.Dir(abs))
+	spec, problems := manifest.CheckFile(data, abs)
 	if len(spec.Run.Triggers) == 0 {
 		return e // no state: not listed, and not checked again until saved
 	}

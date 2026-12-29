@@ -210,6 +210,64 @@ it('edits MCP and all subagent fields with exact manifest paths', () => {
 	expect(ed.list(['capabilities', 'mcp'])).toEqual([]);
 });
 
+// The labels of the fields shown in a subagent entry; the tab itself may be closed.
+function subagentFields(index: number) {
+	const entry = document.querySelector<HTMLElement>(`[data-path="capabilities.subagents[${index}]"]`);
+	if (!entry) throw new Error(`Missing subagent ${index}`);
+	const order = ['Name', 'Description', 'Agent file', 'Model', 'Tools (JSON)', 'Instructions'];
+	const shown = [...entry.querySelectorAll('label')]
+		.filter((label) => {
+			const hidden = label.closest('[hidden]');
+			return !hidden || !entry.contains(hidden);
+		})
+		.map((label) => label.textContent?.trim() ?? '');
+	return shown.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
+it('adds an agent file to a subagent, hiding the fields the file replaces (M8.5-4)', () => {
+	const ed = setup('tools');
+	click('Subagents');
+	click('+ Add subagent');
+	expect(subagentFields(0)).toEqual(['Name', 'Description', 'Agent file', 'Model', 'Tools (JSON)', 'Instructions']);
+	expect(control('capabilities.subagents[0].agent').value).toBe('');
+	input('capabilities.subagents[0].agent', './reviewer.yaml');
+	expect(ed.str(['capabilities', 'subagents', 0, 'agent'])).toBe('./reviewer.yaml');
+	expect(ed.text).toContain('agent: ./reviewer.yaml');
+	expect(subagentFields(0)).toEqual(['Name', 'Description', 'Agent file']);
+	input('capabilities.subagents[0].agent', '');
+	expect(subagentFields(0)).toEqual(['Name', 'Description', 'Agent file', 'Model', 'Tools (JSON)', 'Instructions']);
+});
+
+it.each([
+	['model', 'model: large', 'Model'],
+	['tools', 'tools: [read]', 'Tools (JSON)'],
+	['prompt', 'prompt: Search first.', 'Instructions']
+])('keeps a filled %s visible next to an agent file, so the conflict can be fixed (M8.5-4)', (_, line, label) => {
+	setup('tools', `capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: ./reviewer.yaml\n      ${line}\n`);
+	expect(control('capabilities.subagents[0].agent').value).toBe('./reviewer.yaml');
+	expect(subagentFields(0)).toEqual(['Name', 'Description', 'Agent file', label]);
+});
+
+it('keeps the subagent when its only field, the agent file, is emptied to type another', () => {
+	const ed = setup('tools', 'capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: ./reviewer.yaml\n');
+	input('capabilities.subagents[0].agent', '');
+	expect(ed.list(['capabilities', 'subagents'])).toHaveLength(1);
+	input('capabilities.subagents[0].agent', './writer.yaml');
+	expect(ed.map(['capabilities', 'subagents', 0])).toEqual({ agent: './writer.yaml' });
+});
+
+it('hides an empty tools list next to an agent file', () => {
+	setup('tools', 'capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: ./reviewer.yaml\n      tools: []\n');
+	expect(subagentFields(0)).toEqual(['Name', 'Description', 'Agent file']);
+});
+
+it('keeps a tools draft that does not parse visible next to an agent file', () => {
+	setup('tools', 'capabilities:\n  tools: [delegate]\n  subagents:\n    - name: research\n');
+	input('capabilities.subagents[0].tools', '["read"');
+	input('capabilities.subagents[0].agent', './reviewer.yaml');
+	expect(subagentFields(0)).toContain('Tools (JSON)');
+});
+
 it('adds deny-only block rules, redaction and host lists', () => {
 	const ed = setup('policy');
 	click('Blocked calls');

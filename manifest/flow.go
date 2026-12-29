@@ -247,9 +247,17 @@ func IsFlowFile(path string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", path, err)
 	}
+	flow, err := isFlow(data)
+	if err != nil {
+		return false, fmt.Errorf("parse %s: %w", path, err)
+	}
+	return flow, nil
+}
+
+func isFlow(data []byte) (bool, error) {
 	var top map[string]yaml.Node
 	if err := yaml.Unmarshal(data, &top); err != nil {
-		return false, fmt.Errorf("parse %s: %w", path, err)
+		return false, err
 	}
 	_, ok := top["flow"]
 	return ok, nil

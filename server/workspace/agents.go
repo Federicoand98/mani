@@ -109,7 +109,7 @@ func triggerText(t manifest.TriggerSpec) string {
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 	out := AgentList{Agents: []AgentSummary{}}
 	err := s.eachManifest(func(rel, abs string, data []byte, mod time.Time) {
-		a := summarize(rel, data, filepath.Dir(abs), mod)
+		a := summarize(rel, data, abs, mod)
 		f := s.agents.startError(rel, version(data))
 		a.StartError, a.NeedsSignIn = f.msg, f.signIn
 		out.Agents = append(out.Agents, a)
@@ -152,8 +152,8 @@ func (s *Server) eachManifest(fn func(rel, abs string, data []byte, mod time.Tim
 	})
 }
 
-func summarize(rel string, data []byte, dir string, mod time.Time) AgentSummary {
-	spec, ps := manifest.Check(data, dir)
+func summarize(rel string, data []byte, abs string, mod time.Time) AgentSummary {
+	spec, ps := manifest.CheckFile(data, abs)
 	a := AgentSummary{
 		Path: rel, Name: spec.Identity.Name, Description: spec.Identity.Description,
 		Provider: spec.Identity.Provider, Model: spec.Identity.Model,
@@ -191,7 +191,7 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, ps := manifest.Check(data, filepath.Dir(abs))
+	_, ps := manifest.CheckFile(data, abs)
 	writeJSON(w, http.StatusOK, AgentFile{Path: rel, Text: string(data), Version: version(data), Problems: toProblems(ps)})
 }
 
@@ -274,7 +274,7 @@ func (s *Server) writeAgent(w http.ResponseWriter, abs, rel string, data []byte,
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, ps := manifest.Check(data, filepath.Dir(abs))
+	_, ps := manifest.CheckFile(data, abs)
 	writeJSON(w, code, AgentFile{Path: rel, Text: string(data), Version: version(data), Problems: toProblems(ps)})
 }
 
@@ -313,16 +313,17 @@ func (s *Server) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad request body: "+err.Error())
 		return
 	}
-	dir := s.opt.Dir
-	if in.Path != "" {
+	var ps []manifest.Problem
+	if in.Path == "" {
+		_, ps = manifest.Check([]byte(in.Text), s.opt.Dir)
+	} else {
 		abs, err := s.resolve(in.Path, true)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		dir = filepath.Dir(abs)
+		_, ps = manifest.CheckFile([]byte(in.Text), abs)
 	}
-	_, ps := manifest.Check([]byte(in.Text), dir)
 	writeJSON(w, http.StatusOK, CheckResult{Problems: toProblems(ps)})
 }
 

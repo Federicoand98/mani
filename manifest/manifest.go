@@ -67,6 +67,15 @@ type SubagentSpec struct {
 	Prompt      string   `yaml:"prompt"`
 	Model       string   `yaml:"model"` // "" = inherit
 	Tools       []string `yaml:"tools"`
+
+	// Agent is the path of another manifest, relative to the one that cites
+	// it. It replaces Prompt, Model and Tools; Name and Description come from
+	// that manifest when they are not written here.
+	Agent string `yaml:"agent"`
+	// File is where Agent leads, from the folder of the citing manifest. It
+	// is not a key.
+	File     string `yaml:"-"`
+	agentErr string // what is wrong with the cited manifest, for Problems
 }
 
 type MCPSpec struct {
@@ -240,6 +249,7 @@ func Load(path string) (Spec, error) {
 	if err != nil {
 		return Spec{}, err
 	}
+	spec.resolveAgents(filepath.Dir(path), path)
 	spec.File = path
 	return spec, spec.Validate()
 }
@@ -467,28 +477,39 @@ func parseEnumFile(name, content string) ([]string, error) {
 }
 
 func readInclude(baseDir, rel string) (string, error) {
-	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
-		return "", fmt.Errorf("!include %q: absolute paths are not supported", rel)
+	text, err := readRelative(baseDir, rel)
+	if err != nil {
+		return "", fmt.Errorf("!include %q: %w", rel, err)
+	}
+	return text, nil
+}
+
+var errAbsolutePath = errors.New("absolute paths are not supported")
+
+// readRelative reads a file that a manifest in baseDir names.
+func readRelative(baseDir, rel string) (string, error) {
+	if isAbsolute(rel) {
+		return "", errAbsolutePath
 	}
 
 	full := filepath.Join(baseDir, filepath.FromSlash(rel))
 
 	info, err := os.Stat(full)
 	if err != nil {
-		return "", fmt.Errorf("!include %q: %w", rel, err)
+		return "", err
 	}
 
 	if info.IsDir() {
-		return "", fmt.Errorf("!include %q: directories are not supported", rel)
+		return "", errors.New("directories are not supported")
 	}
 
 	if info.Size() > macIncludeBytes {
-		return "", fmt.Errorf("!include %q: file is too large", rel)
+		return "", errors.New("file is too large")
 	}
 
 	data, err := os.ReadFile(full)
 	if err != nil {
-		return "", fmt.Errorf("!include %q: %w", rel, err)
+		return "", err
 	}
 
 	return string(data), nil

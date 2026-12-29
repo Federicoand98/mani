@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -26,12 +27,23 @@ func (p Problem) Error() string { return "[manifest]: " + p.Message }
 
 // Check parses and validates a manifest held in memory, reporting every
 // problem with its line instead of stopping at the first. baseDir resolves
-// !include. The Spec is usable only when there are no problems.
+// !include and subagents[].agent. The Spec is usable only when there are no problems.
 func Check(data []byte, baseDir string) (Spec, []Problem) {
+	return check(data, baseDir, "")
+}
+
+// CheckFile is Check for the text of the file at path, saved or not: when a
+// subagent file cites path back, data is what counts, not what is on disk.
+func CheckFile(data []byte, path string) (Spec, []Problem) {
+	return check(data, filepath.Dir(path), path)
+}
+
+func check(data []byte, baseDir, path string) (Spec, []Problem) {
 	spec, written, err := parse(data, baseDir, "")
 	if err != nil {
 		return spec, parseProblems(err)
 	}
+	spec.resolveAgents(baseDir, path)
 	ps := spec.Problems()
 	for i := range ps {
 		ps[i].Line = lineAt(written, ps[i].Path)
@@ -209,17 +221,38 @@ func (s Spec) Problems() []Problem {
 	seen := map[string]bool{}
 	for i, sa := range s.Capabilities.Subagents {
 		at := fmt.Sprintf("capabilities.subagents[%d]", i)
+		orInFile := ""
+		if sa.Agent != "" {
+			orInFile = fmt.Sprintf(", here or in the identity of %q", sa.Agent)
+			for _, k := range []struct {
+				key     string
+				written bool
+			}{{"prompt", sa.Prompt != ""}, {"model", sa.Model != ""}, {"tools", len(sa.Tools) > 0}} {
+				if k.written {
+					add(at+"."+k.key, "subagent file %q: %s not allowed with agent, the file has its own", sa.Agent, k.key)
+				}
+			}
+			if sa.agentErr != "" {
+				add(at+".agent", "subagent file %q: %s", sa.Agent, sa.agentErr)
+				if sa.Name == "" {
+					continue // unknown, not missing
+				}
+			}
+		}
 		if sa.Name == "" {
-			add(at, "subagent: name required")
+			add(at, "subagent: name required%s", orInFile)
 			continue
 		}
-		if sa.Description == "" {
-			add(at, "subagent %q: description required", sa.Name)
+		if sa.Description == "" && sa.agentErr == "" {
+			add(at, "subagent %q: description required%s", sa.Name, orInFile)
 		}
 		if seen[sa.Name] {
 			add(at+".name", "subagent %q: duplicate", sa.Name)
 		}
 		seen[sa.Name] = true
+		if sa.Agent != "" {
+			continue
+		}
 		for _, t := range sa.Tools {
 			if !IsBuiltinTool(t) && !declared[t] {
 				add(at+".tools", "subagent %q: tool unknown %q", sa.Name, t)

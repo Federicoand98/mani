@@ -40,7 +40,7 @@ func (s *Server) journals() (map[string]*journalSrc, []AgentRef, error) {
 	srcs := map[string]*journalSrc{}
 	unrecorded := []AgentRef{}
 	err := s.eachManifest(func(rel, abs string, data []byte, _ time.Time) {
-		spec, ps := manifest.Check(data, filepath.Dir(abs))
+		spec, ps := manifest.CheckFile(data, abs)
 		if len(ps) > 0 && ps[0].Path == "" && spec.Identity.Name == "" {
 			return // not readable as a manifest
 		}
