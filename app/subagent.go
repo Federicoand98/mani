@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/Federicoand98/mani/core"
 	"github.com/Federicoand98/mani/manifest"
@@ -31,21 +32,19 @@ func registerSubagentsFromSpec(rt *Runtime, specs []manifest.SubagentSpec, maxDe
 	}
 
 	rt.subagents = make(map[string]manifest.SubagentSpec, len(specs))
-	names := make([]string, 0, len(specs))
 	for _, spec := range specs {
 		rt.subagents[spec.Name] = spec
-		names = append(names, spec.Name)
 	}
 
-	rt.WithTool(newNamedDelegateTool(rt, maxDepth, names))
+	rt.WithTool(newNamedDelegateTool(rt, maxDepth, specs))
 }
 
 func newDelegateTool(rt *Runtime, maxDepth int) tool.Tool {
 	schema := tool.ToolSchema{
 		Name: "delegate",
-		Description: "Delegates a sub-task to a sub-agent with fresh memory and the same tools." +
-			"Use it to isolate focused work (reasearch, a narrow edit) without bloating your context." +
-			"'task' is what to do; 'instructions' (optional) is the sub-agent's system prompt." +
+		Description: "Delegates a sub-task to a sub-agent with fresh memory and the same tools. " +
+			"Use it to isolate focused work (research, a narrow edit) without bloating your context. " +
+			"'task' is what to do; 'instructions' (optional) is the sub-agent's system prompt. " +
 			"Returns the final response from the sub-agent.",
 		InputSchema: tool.InputSchema{
 			Type: "object",
@@ -95,18 +94,22 @@ func newDelegateTool(rt *Runtime, maxDepth int) tool.Tool {
 	return tool
 }
 
-func newNamedDelegateTool(rt *Runtime, maxDepth int, names []string) tool.Tool {
+// newNamedDelegateTool delegates to the subagents declared in the manifest. The model
+// learns who they are from the schema alone: names in the enum, purpose in the description.
+func newNamedDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec) tool.Tool {
+	names := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		names = append(names, spec.Name)
+	}
+
 	schema := tool.ToolSchema{
-		Name: "delegate",
-		Description: "Delegates a sub-task to a sub-agent with fresh memory and the same tools." +
-			"Use it to isolate focused work (reasearch, a narrow edit) without bloating your context." +
-			"'task' is what to do; 'instructions' (optional) is the sub-agent's system prompt." +
-			"Returns the final response from the sub-agent.",
+		Name:        "delegate",
+		Description: namedDelegateDescription(specs),
 		InputSchema: tool.InputSchema{
 			Type: "object",
 			Properties: map[string]tool.PropertySchema{
 				"task":  {Type: "string", Description: "The sub-task to be performed by the sub-agent."},
-				"agent": {Type: "string", Description: "The name of the sub-agent to delegate to."},
+				"agent": {Type: "string", Description: "The name of the sub-agent to delegate to.", Enum: &tool.EnumValues{Values: names}},
 			},
 			Required: []string{"agent", "task"},
 		},
@@ -151,6 +154,19 @@ func newNamedDelegateTool(rt *Runtime, maxDepth int, names []string) tool.Tool {
 	})
 
 	return tool
+}
+
+// namedDelegateDescription lists one subagent per line; a description written over
+// several lines in the YAML is folded, so it cannot break the list.
+func namedDelegateDescription(specs []manifest.SubagentSpec) string {
+	var b strings.Builder
+	b.WriteString("Delegates a sub-task to one of the sub-agents listed below and returns its final response. " +
+		"The sub-agent starts with fresh memory and does not see this conversation: " +
+		"put everything it needs in 'task'.\nSub-agents:")
+	for _, spec := range specs {
+		fmt.Fprintf(&b, "\n- %s: %s", spec.Name, strings.Join(strings.Fields(spec.Description), " "))
+	}
+	return b.String()
 }
 
 func lastAssistantText(mem *core.InMemory) string {

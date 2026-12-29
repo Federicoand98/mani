@@ -52,12 +52,7 @@ var toolContructors = map[string]ToolConstructor{
 			return newDelegateTool(deps.Runtime, depth), nil
 		}
 
-		names := make([]string, 0, len(deps.Subagents))
-		for _, sa := range deps.Subagents {
-			names = append(names, sa.Name)
-		}
-
-		return newNamedDelegateTool(deps.Runtime, depth, names), nil
+		return newNamedDelegateTool(deps.Runtime, depth, deps.Subagents), nil
 	},
 	"fetch": func(deps ToolDeps) (tool.Tool, error) {
 		var opts []fetch.Option

@@ -34,7 +34,7 @@ var delegateModes = []delegateMode{
 		name: "named",
 		register: func(rt *Runtime) {
 			rt.subagents = map[string]manifest.SubagentSpec{"worker": {Name: "worker"}}
-			rt.WithTool(newNamedDelegateTool(rt, 1, []string{"worker"}))
+			rt.WithTool(newNamedDelegateTool(rt, 1, []manifest.SubagentSpec{{Name: "worker"}}))
 		},
 		call: func(task string) core.LLMResponse {
 			return core.RespToolCall("d1", "delegate", map[string]any{"agent": "worker", "task": task})

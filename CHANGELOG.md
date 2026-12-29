@@ -295,6 +295,9 @@ library.
 
 ### Fixed
 
+- **`delegate` tells the model which subagents exist.** With `capabilities.subagents`, the tool now
+  lists each declared name with its description and restricts `agent` to those names. Before, the
+  model had to guess them, and was offered an `instructions` argument that did nothing.
 - On Windows, reading, saving or deleting `config.json`, `auth.json` or a session failed when another
   request was using the same file. It now retries for about half a second.
 
