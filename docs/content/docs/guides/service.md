@@ -65,7 +65,7 @@ input.
 ```
 
 What comes back, one JSON frame at a time: `token`, `thinking`, `tool_call`, `tool_result`,
-`usage`, `structured` (when a schema is declared), then `done`.
+`usage`, `delegation` (when the agent delegates), `structured` (when a schema is declared), then `done`.
 
 This is also the one transport where `ask` works. A tool whose policy is `ask` suspends the turn
 and the server sends:

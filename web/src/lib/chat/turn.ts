@@ -1,4 +1,4 @@
-import type { ServerMsg } from '../api/wire.ts';
+import type { Delegation, ServerMsg } from '../api/wire.ts';
 
 // The reply being written, folded from the WebSocket messages into the order
 // things happened: text, tool calls with their results, approval requests.
@@ -19,6 +19,7 @@ export type Ask = {
 export type Segment =
 	| { kind: 'text'; text: string }
 	| { kind: 'tool'; name: string; input: Record<string, unknown>; result?: string; isError?: boolean }
+	| { kind: 'delegation'; delegation: Delegation }
 	| Ask;
 
 export type Turn = {
@@ -89,6 +90,15 @@ export function reduce(t: Turn, m: ServerMsg, now: number): Turn {
 					break;
 				}
 			}
+			return { ...t, segments: segs };
+		}
+		case 'delegation': {
+			const d = m.payload as Delegation;
+			const segs = [...t.segments];
+			let at = segs.findIndex((s) => s.kind === 'delegation' && s.delegation.id === d.id);
+			// The first one takes the place of its call, which does not carry the id.
+			if (at < 0) at = segs.findIndex((s) => s.kind === 'tool' && s.name === 'delegate' && s.result === undefined && s.input.task === d.task && (s.input.agent ?? '') === d.agent);
+			segs[at < 0 ? segs.length : at] = { kind: 'delegation', delegation: d };
 			return { ...t, segments: segs };
 		}
 		case 'permission_request': {

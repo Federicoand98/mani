@@ -27,6 +27,16 @@ library.
 - **In a console chat, agents see each other.** An agent with `delegate` can call every valid agent of
   the folder, not only those its manifest cites, and a file added, renamed or removed counts from the
   next message. Triggered runs still see only the cited ones.
+- **The console chat opens with the assistant.** New conversations have an agent included in mani: it
+  reads and searches the folder on its own, asks before anything riskier, and delegates to the agents
+  of the folder. Pick an agent or **Model only** in its place; earlier conversations do not change.
+  **Customize the assistant** writes `agents/assistant.yaml`, which answers instead of the included
+  one. A model that cannot use tools says so, with a switch to Model only.
+- **`@name` calls an agent for one message.** It sees the conversation and has its own permissions.
+- **Delegations are visible.** The chat shows a card for each one, live and in saved conversations:
+  agent, task, status, tokens, tools used or denied, answer. Behind it are the `delegation` message
+  of the WebSocket, for `mani serve` too, and `app.EventDelegation`; `core.ToolUseID` tells a hook or
+  a tool which call it is handling. Approvals and the detail of a run name the agent that acts.
 - **Requests and journals say who acts.** When a subagent uses a tool, the permission request names it
   and the agent that delegated to it: in the console, in the `agent` and `caller` fields of
   `permission_request`, and in a parked approval. Its journal events carry the same two names, and
@@ -322,6 +332,8 @@ library.
 
 ### Fixed
 
+- **Ollama tool calls have unique ids.** Every reply numbered them from `call_0`, so one conversation
+  repeated them.
 - **`policy` holds for `delete`.** The tool called itself `delete_file` at runtime, so
   `policy.tools.delete` and a rule with `tool: delete` did nothing: `delete: ask` deleted without
   asking. It is now `delete` everywhere, requests and journals included. `delete_file` in a policy

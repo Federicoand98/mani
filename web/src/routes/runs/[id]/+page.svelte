@@ -6,7 +6,7 @@
 	import { Manifest } from '#lib/agents/doc.ts';
 	import Icon from '#lib/components/Icon.svelte';
 	import { m } from '#lib/messages/en.ts';
-	import { duration, sourceLabel, timeline, when, type Kind } from '#lib/runs/runs.ts';
+	import { duration, sourceLabel, timeline, when, whoActs, type Kind } from '#lib/runs/runs.ts';
 	import { toast, pageTitle } from '#lib/state.svelte.ts';
 
 	const t = m.runs;
@@ -236,6 +236,7 @@
 							<span class="ic {l.tone}"><Icon name={l.icon} size={13} /></span>
 							<div class="de" class:sub={l.depth > 0} style:margin-left="{Math.min(l.depth, 4) * 16}px">
 								<div class="l">
+									{#if l.depth > 0 && whoActs(l.ev)}<span class="badge">{whoActs(l.ev)}</span>{/if}
 									{#if l.tool}<b class="mono">{l.tool}</b>{#if l.arg}<span class="arg mono">{l.arg}</span>{/if}{:else}<b>{l.title}</b>{/if}
 								</div>
 								<div class="d">{l.detail}</div>

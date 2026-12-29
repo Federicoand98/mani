@@ -914,3 +914,131 @@ func TestAssistant_AFileReplacesIt(t *testing.T) {
 		}
 	}
 }
+
+// M8.5-8: a delegation is followed live and is still there in the saved conversation.
+func TestAgentChat_ADelegationIsShownLiveAndSaved(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "lead.yaml", delegator("lead"))
+	write(t, e.dir, "scout.yaml", reader("scout", "."))
+	c := e.createWithAgent("lead.yaml")
+	ws := e.mustDial(c.ID)
+	for _, task := range []string{"read one", "read two"} { // the second must not replace the first
+		ws.send(wire.ClientMsg{Type: "input", Input: "delegate scout: " + task})
+		var last map[string]any
+		for _, m := range ws.collect("done", "error") {
+			if m.Type == "delegation" {
+				last = payload(m)
+			}
+		}
+		if last["agent"] != "scout" || last["task"] != task || last["status"] != "done" || !strings.Contains(last["answer"].(string), "the secret plan") {
+			t.Errorf("last snapshot = %+v", last)
+		}
+	}
+
+	var saved Conversation
+	e.api("GET", "/api/conversations/"+c.ID, "", &saved)
+	var tasks []string
+	for _, m := range saved.Messages {
+		for _, p := range m.Parts {
+			if p.Delegation == nil {
+				continue
+			}
+			tasks = append(tasks, p.Delegation.Task)
+			want := []DelegationTool{{Name: "read", Arg: "notes.txt", Status: "done"}}
+			if p.Delegation.Status != "done" || !slices.Equal(p.Delegation.Tools, want) {
+				t.Errorf("saved delegation = %+v", *p.Delegation)
+			}
+		}
+	}
+	if !slices.Equal(tasks, []string{"read one", "read two"}) {
+		t.Errorf("saved delegations = %q", tasks)
+	}
+}
+
+// M8.5-14: @name sends one message to an agent, which sees the conversation and
+// has its own permissions only.
+func TestAgentChat_AMentionAnswersOneMessage(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "strict.yaml", delegator("strict")+"policy: { tools: { default: deny } }\n")
+	write(t, e.dir, "agents/helper.yaml", agentYAML) // the same name as agent.yaml
+
+	var list AgentList
+	e.api("GET", "/api/agents", "", &list)
+	mentions := map[string]string{}
+	for _, a := range list.Agents {
+		mentions[a.Path] = a.Mention
+	}
+	if want := map[string]string{"agent.yaml": "helper", "agents/helper.yaml": "agents/helper", "strict.yaml": "strict"}; !maps.Equal(mentions, want) {
+		t.Errorf("mentions = %v, want %v", mentions, want)
+	}
+
+	c := e.createWithAgent("strict.yaml")
+	ws := e.mustDial(c.ID)
+	ws.replyTo("remember the umbrella")
+	ws.send(wire.ClientMsg{Type: "input", Input: "@helper read it", Agent: "agent.yaml"})
+	if msgs := ws.collect("done", "error"); msgs[len(msgs)-1].Type != "done" {
+		t.Fatalf("mention: %+v", msgs)
+	}
+	req := e.lastRequest()
+	if said := req.Messages[1].Content; said != "remember the umbrella" {
+		t.Errorf("the called agent does not see the conversation: %q", said)
+	}
+	if got := req.Messages[len(req.Messages)-1].Content; !strings.Contains(got, "the secret plan") {
+		t.Errorf("strict denies everything, but it did not call helper: read gave %q", got)
+	}
+	ws.replyTo("thanks")
+	if _, _, tools := e.heard(); !slices.Equal(tools, []string{"delegate"}) {
+		t.Errorf("after the mention the tools are %v, want those of strict", tools)
+	}
+
+	var saved Conversation
+	e.api("GET", "/api/conversations/"+c.ID, "", &saved)
+	var by []string
+	for _, m := range saved.Messages {
+		by = append(by, m.Agent)
+	}
+	if want := []string{"", "", "helper", "helper", "helper", "helper", "", ""}; saved.Agent != "strict.yaml" || !slices.Equal(by, want) {
+		t.Errorf("conversation of %s, answered by %q, want strict.yaml, %q", saved.Agent, by, want)
+	}
+
+	// The assistant of the folder names no model, and neither does this conversation.
+	write(t, e.dir, assistantFile, "identity: { name: assistant, description: d, prompt: You are the butler. }\n")
+	ws.send(wire.ClientMsg{Type: "input", Input: "@assistant hello", Agent: assistantFile})
+	if msgs := ws.collect("done", "error"); msgs[len(msgs)-1].Type != "done" {
+		t.Errorf("@assistant from a conversation without a model: %+v", msgs[len(msgs)-1])
+	}
+
+	// A tab opened during the reply learns who is answering.
+	ws.send(wire.ClientMsg{Type: "input", Input: "@helper run it", Agent: "agent.yaml"})
+	ws.collect("permission_request")
+	if m := e.mustDial(c.ID).next(); m.Type != "busy" || payload(m)["agent"] != "helper" {
+		t.Errorf("a second tab got %+v, want busy with helper", m)
+	}
+	ws.send(wire.ClientMsg{Type: "cancel"})
+	ws.collect("cancelled", "done", "error")
+
+	for _, outside := range []string{"../agent.yaml", ".mani/x.yaml", "gone.yaml"} {
+		ws.send(wire.ClientMsg{Type: "input", Input: "@x hi", Agent: outside})
+		if msgs := ws.collect("done", "error"); msgs[len(msgs)-1].Type != "error" {
+			t.Errorf("%s answered a message", outside)
+		}
+	}
+}
+
+// The text Customize saves is a valid manifest that takes the place of the included one.
+func TestAssistant_ItsTextCanReplaceIt(t *testing.T) {
+	e := newAgentEnv(t)
+	var f AgentFile
+	if code := e.api("GET", "/api/assistant", "", &f); code != 200 || f.Path != assistantFile {
+		t.Fatalf("GET /api/assistant: %d, %+v", code, f)
+	}
+	if strings.Contains(f.Text, "is part of the program") || !strings.Contains(f.Text, "\nidentity:") {
+		t.Errorf("text = %.300s", f.Text)
+	}
+	write(t, e.dir, f.Path, f.Text)
+	ws := e.mustDial(e.createAssistant().ID)
+	ws.replyTo("hello")
+	if _, system, tools := e.heard(); !strings.Contains(system, "You are the assistant") || strings.Contains(system, "Working folder:") || len(tools) != 9 {
+		t.Errorf("not the file: %d tools, prompt %q", len(tools), system)
+	}
+}

@@ -128,7 +128,8 @@ type Conversation struct {
 }
 
 type ChatMessage struct {
-	Role  string     `json:"role"` // "user" or "assistant"
+	Role  string     `json:"role"`            // "user" or "assistant"
+	Agent string     `json:"agent,omitempty"` // who answered this message only, called with @name; "" = whoever answers the conversation
 	Parts []ChatPart `json:"parts"`
 }
 
@@ -142,6 +143,25 @@ type ChatPart struct {
 	Name      string `json:"name,omitempty"`
 	Input     string `json:"input,omitempty"`
 	IsError   bool   `json:"isError,omitempty"`
+	// Of a tool_call to delegate: what the called agent did. Its answer is the tool_result.
+	Delegation *Delegation `json:"delegation,omitempty"`
+}
+
+// Delegation is wire.Delegation as saved with the conversation.
+type Delegation struct {
+	Agent        string           `json:"agent"`
+	Task         string           `json:"task"`
+	Status       string           `json:"status"`
+	InputTokens  int              `json:"input_tokens"`
+	OutputTokens int              `json:"output_tokens"`
+	Tools        []DelegationTool `json:"tools"`
+}
+
+type DelegationTool struct {
+	Name   string `json:"name"`
+	Arg    string `json:"arg"`
+	Agent  string `json:"agent,omitempty"`
+	Status string `json:"status"`
 }
 
 // ConversationInput creates or edits a conversation. Empty fields keep what is
@@ -171,6 +191,9 @@ type AgentSummary struct {
 	// The start failed because a remote MCP server needs someone to sign in
 	// from the console (M7-11): no run of this agent opens a browser.
 	NeedsSignIn bool `json:"needsSignIn"`
+	// What calls it from a chat, with @ or through delegate: the name, or the
+	// path when another agent has the same name; "" for one with problems.
+	Mention string `json:"mention"`
 }
 
 type AgentList struct {
@@ -384,6 +407,8 @@ type Approval struct {
 	Agent   string `json:"agent"` // identity.name, else the file name
 	Path    string `json:"path"`  // the manifest, relative to the folder; "" when unknown
 	RunID   string `json:"runId"`
+	Acting  string `json:"acting,omitempty"` // who wants to use the tool, when Agent delegated the work
+	Caller  string `json:"caller,omitempty"` // who called it; alone, for a subagent without a name
 	Tool    string `json:"tool"`
 	Risk    string `json:"risk"`
 	Preview string `json:"preview"`

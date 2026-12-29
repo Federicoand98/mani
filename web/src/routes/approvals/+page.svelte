@@ -100,7 +100,9 @@
 			<div class="q">
 				<Icon name="lock" size={16} />
 				<h2 class="h3" {id}>{a.agent}</h2>
-				<span>{t.asks} <code>{a.tool}</code></span>
+				<span>
+					{#if a.acting}<b>{a.acting}</b>{#if a.caller}{t.calledBy} <b>{a.caller}</b>,{/if}{:else if a.caller}{t.subagentOf} <b>{a.caller}</b>{/if}
+					{t.asks} <code>{a.tool}</code></span>
 				<span class="badge {RISK_CLASS[risk]}">{RISK_LABEL[risk]}</span>
 				<a class="sm run" href="/runs/{encodeURIComponent(a.runId)}">{t.run}</a>
 			</div>

@@ -67,6 +67,15 @@ it('shows agent, run link, tool, risk, preview, countdown and Edit policy', asyn
 	expect(links).toContain('/agents/sub%20dir/digest%231.yaml?block=policy');
 });
 
+it('says who acts below the agent of the run', async () => {
+	Object.assign(approvals[0], { acting: 'helper', caller: 'digest' });
+	Object.assign(approvals[1], { caller: 'ghost' });
+	await render();
+	const text = (agent: string) => card(agent).textContent!.replace(/\s+/g, ' ');
+	expect(text('digest')).toContain('helper, called by digest, asks to use bash');
+	expect(text('ghost')).toContain('A subagent of ghost asks to use fetch');
+});
+
 it('has no Edit policy link when the manifest is unknown', async () => {
 	await render();
 	const links = [...card('ghost').querySelectorAll('a')].map((a) => a.getAttribute('href'));

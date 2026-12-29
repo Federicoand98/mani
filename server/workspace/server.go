@@ -47,6 +47,7 @@ func New(opt Options) *Server {
 		return s.acquireChatAgent(ctx, rel, "", "")
 	}
 	s.chats.assistant = s.acquireAssistant
+	s.chats.mentioned = s.acquireMentioned
 	s.daemons = newDaemonHost(s)
 	if opt.Assets != nil {
 		if fi, err := fs.Stat(opt.Assets, "index.html"); err == nil && !fi.IsDir() {
@@ -79,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	s.api(mux, "DELETE /api/conversations/{id}", s.handleDeleteConversation)
 	s.api(mux, "GET /api/conversations/{id}/ws", s.handleChatSocket)
 	s.api(mux, "GET /api/agents", s.handleListAgents)
+	s.api(mux, "GET /api/assistant", s.handleGetAssistant)
 	s.api(mux, "GET /api/agents/file/{path...}", s.handleGetAgent)
 	s.api(mux, "PUT /api/agents/file/{path...}", s.handlePutAgent)
 	s.api(mux, "POST /api/agents/file/{path...}", s.handleCreateAgent)

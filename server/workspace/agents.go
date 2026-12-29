@@ -119,6 +119,10 @@ func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].Path < out.Agents[j].Path })
+	names := callNames(out.Agents)
+	for i, a := range out.Agents {
+		out.Agents[i].Mention = names[a.Path]
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

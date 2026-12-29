@@ -17,6 +17,7 @@ export interface ClientMsg {
   input?: string;
   images?: Image[];
   keep?: number /* int */; // messages the model remembers (mani web only)
+  agent?: string; // the manifest that answers this message only (mani web only)
   request_id?: string;
   decision?: string; // allow_once | allow_always | allow_conversation (mani web) | deny
 }
@@ -30,12 +31,18 @@ export interface Image {
 /**
  * ServerMsg is what mani sends. Type names the payload: token and thinking
  * carry Token, tool_call ToolCall, tool_result ToolResult, usage Usage,
- * permission_request PermissionRequest, error Error; done, cancelled and busy
- * carry none; structured carries the agent's JSON answer as is.
+ * permission_request PermissionRequest, delegation Delegation, error Error; done and cancelled
+ * carry none; busy carries Busy; structured carries the agent's JSON answer as is.
  */
 export interface ServerMsg {
   type: string;
   payload?: any;
+}
+/**
+ * Busy tells a tab just opened that a reply is being written (mani web).
+ */
+export interface Busy {
+  agent?: string; // called for this message only; "" = whoever answers the conversation
 }
 export interface Token {
   text: string;
@@ -48,6 +55,30 @@ export interface ToolResult {
   name: string;
   result: string;
   is_error: boolean;
+}
+/**
+ * Delegation is a call to delegate as it stands now, sent again whenever it
+ * changes: a message replaces the one before with the same id.
+ */
+export interface Delegation {
+  id: string;
+  agent: string; // who was called; "" for a subagent without a name
+  task: string;
+  status: string; // running | done | error | cancelled
+  input_tokens: number /* int */;
+  output_tokens: number /* int */;
+  tools: DelegationTool[];
+  answer?: string; // what the caller got back, once it did
+}
+/**
+ * DelegationTool is a call made during a delegation, by the called agent or by
+ * one further down.
+ */
+export interface DelegationTool {
+  name: string;
+  arg: string; // what it acts on, shortened
+  agent?: string; // who used it, when it is not the called agent itself
+  status: string; // running | done | error | cancelled | blocked
 }
 export interface Usage {
   input: number /* int */;

@@ -32,6 +32,30 @@ describe('reduce', () => {
 		expect(t.segments.map((s) => (s.kind === 'tool' ? s.result : ''))).toEqual(['1', '2']);
 	});
 
+	it('follows each delegation in the place of its call', () => {
+		const call = (agent: string, task: string): [string, unknown] => ['tool_call', { name: 'delegate', input: { agent, task } }];
+		const now = (id: string, agent: string, task: string, status: string, answer?: string): [string, unknown] => [
+			'delegation',
+			{ id, agent, task, status, input_tokens: 1, output_tokens: 1, tools: [], answer }
+		];
+		const t = run(
+			start(0),
+			call('a', 'one'),
+			call('b', 'two'),
+			now('2', 'b', 'two', 'running'),
+			now('1', 'a', 'one', 'running'),
+			now('1', 'a', 'one', 'done', 'first'),
+			['tool_result', { name: 'delegate', result: 'first' }],
+			now('2', 'b', 'two', 'error', 'second')
+		);
+		expect(t.segments).toMatchObject([
+			{ kind: 'delegation', delegation: { id: '1', status: 'done', answer: 'first' } },
+			{ kind: 'delegation', delegation: { id: '2', status: 'error', answer: 'second' } }
+		]);
+		// A tab opened after the call began never saw it.
+		expect(run(run(start(0), ['busy']), now('1', 'a', 'one', 'running')).segments).toHaveLength(1);
+	});
+
 	it('tracks an approval from request to answer, once even if sent twice', () => {
 		const req = { request_id: 'r1', tool_name: 'bash', risk_level: 'execute', preview: 'echo hi', input: { command: 'echo hi' } };
 		let t = run(start(0), ['permission_request', req], ['permission_request', req]);

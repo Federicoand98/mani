@@ -278,6 +278,13 @@ export function view(ev: RunEvent, source: string, ask?: string): EventView {
 	}
 }
 
+/** Who acts in an event below the agent of the run, "" for that agent. */
+export function whoActs(ev: RunEvent): string {
+	const agent = str(ev.data?.agent);
+	const caller = str(ev.data?.caller);
+	return agent || (caller && `subagent of ${caller}`);
+}
+
 export type Line = EventView & { ev: RunEvent; depth: number; rules: boolean };
 
 /**

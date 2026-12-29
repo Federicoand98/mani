@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Page } from '@playwright/test';
 import { expect, signInWithOllama, test } from './fixtures.ts';
 
 const HELPER = `identity:
@@ -17,6 +18,21 @@ policy:
     read: allow
     bash: ask
 `;
+
+/** Opens the menu of who answers, from the button that says who does now, and picks another. */
+async function pick(page: Page, now: string, next: RegExp) {
+	await page.getByRole('button', { name: now, exact: true }).click();
+	await page.getByRole('menuitem', { name: next }).click();
+}
+
+const box = (page: Page) => page.getByLabel('Write a message…');
+const asks = (page: Page) => page.getByRole('alert').filter({ hasText: 'asks to use' });
+
+async function say(page: Page, text: string) {
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+	await box(page).fill(text);
+	await page.keyboard.press('Enter');
+}
 
 function seed(dir: string) {
 	mkdirSync(join(dir, 'agents'), { recursive: true });
@@ -85,9 +101,7 @@ test('a tool on "Ask" waits in the conversation: once, for the conversation, den
 
 	// A new conversation with the same agent asks again, and a denial stops the command.
 	await page.getByRole('link', { name: 'New conversation' }).click();
-	await expect(page.getByRole('button', { name: 'Agent', exact: true })).toBeVisible();
-	await page.getByRole('button', { name: 'Agent', exact: true }).click();
-	await page.getByRole('menuitem', { name: /helper/ }).click();
+	await pick(page, 'Assistant', /helper/);
 	await send('run it');
 	await page.getByRole('alert').filter({ hasText: 'asks to use' }).getByRole('button', { name: 'Deny' }).click();
 	await expect(page.getByText(/The tool said: .*blocked/)).toBeVisible();
@@ -95,23 +109,25 @@ test('a tool on "Ask" waits in the conversation: once, for the conversation, den
 	expect(readFileSync(join(mani.home, 'agents/helper.yaml'), 'utf8')).toBe(HELPER);
 });
 
-test('switch from the model to an agent and back, with a line that says so', async ({ page, mani }) => {
+test('switch from the model to an agent, to the assistant and back, with a line that says so', async ({ page, mani }) => {
 	seed(mani.home);
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/chat');
+	await pick(page, 'Assistant', /Model only/);
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 
-	await page.getByRole('button', { name: 'Agent', exact: true }).click();
-	await page.getByRole('menuitem', { name: /helper/ }).click();
+	await pick(page, 'Model only', /helper/);
 	await expect(page.getByText(/From here, the agent helper answers/)).toBeVisible();
 	await expect(page.getByLabel('Model')).toBeHidden();
 
 	await page.getByRole('button', { name: 'Remove the agent' }).click();
-	await expect(page.getByText(/answers alone, without tools/)).toBeVisible();
+	await expect(page.getByText('From here, the assistant answers with llama3.2:3b.')).toBeVisible();
 	await expect(page.getByLabel('Model')).toBeVisible();
+	await pick(page, 'Assistant', /Model only/);
+	await expect(page.getByText(/answers alone, without tools/)).toBeVisible();
 });
 
 test('opening a tool card does not squash the cards next to it', async ({ page, mani }) => {
@@ -135,4 +151,145 @@ test('opening a tool card does not squash the cards next to it', async ({ page, 
 	expect((await cards.nth(1).boundingBox())!.height).toBe(closed);
 	expect((await cards.nth(0).locator('.body').boundingBox())!.height).toBeGreaterThan(40);
 	await page.screenshot({ path: 'test-results/tool-cards-open.png', animations: 'disabled' });
+});
+
+const agentYaml = (name: string, rest: string) =>
+	`identity: { name: ${name}, description: About ${name}, provider: ollama, model: "qwen3.5:9b" }\ncontext: { inject: false }\n${rest}`;
+
+test('a new conversation has the assistant: it reads freely and asks before writing', async ({ page, mani }) => {
+	seed(mani.home);
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await expect(page.getByRole('heading', { name: 'Talk with the assistant' })).toBeVisible();
+
+	await say(page, 'please read notes');
+	await expect(page.getByText('The tool said: buy more coffee')).toBeVisible();
+	await expect(asks(page)).toHaveCount(0);
+
+	await say(page, 'write it');
+	await expect(asks(page)).toContainText('assistant asks to use write');
+	expect(existsSync(join(mani.home, 'out.txt'))).toBe(false);
+	await asks(page).getByRole('button', { name: 'Allow once' }).click();
+	await expect.poll(() => existsSync(join(mani.home, 'out.txt'))).toBe(true);
+	await expect(page.getByRole('complementary', { name: 'Conversations' }).getByRole('link', { name: /Assistant/ })).toBeVisible();
+});
+
+test('a delegation is a card, live and after a reload, and the request says who called', async ({ page, mani }) => {
+	seed(mani.home);
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await say(page, 'delegate helper: run it');
+	const card = page.locator('details.delegation');
+	await expect(card.locator('summary')).toContainText('Running');
+	await expect(asks(page)).toContainText('helper, called by assistant, asks to use bash');
+	await page.screenshot({ path: 'test-results/delegation-live.png', animations: 'disabled' });
+	await asks(page).getByRole('button', { name: 'Allow once' }).click();
+	await expect(card.locator('summary')).toContainText('Done');
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+
+	await page.reload();
+	await expect(card).toHaveCount(1);
+	await expect(card.locator('summary')).toContainText('helper');
+	await expect(card.locator('summary')).toContainText('run it');
+	await card.locator('summary').click();
+	await expect(card.getByRole('listitem')).toHaveText(/bash\s+echo hello-from-bash\s+Done/);
+	await expect(card.getByText('The tool said: hello-from-bash')).toBeVisible();
+	await page.screenshot({ path: 'test-results/delegation-saved.png', animations: 'disabled' });
+});
+
+test('what the caller denies stays denied in the agent it calls', async ({ page, mani }) => {
+	seed(mani.home);
+	writeFileSync(join(mani.home, 'agents/lead.yaml'), agentYaml('lead', 'capabilities: { tools: [delegate] }\npolicy: { tools: { bash: deny } }\n'));
+	writeFileSync(join(mani.home, 'agents/free.yaml'), agentYaml('free', 'capabilities: { tools: [bash] }\npolicy: { tools: { bash: allow } }\n'));
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat?agent=agents%2Flead.yaml');
+	await say(page, 'delegate free: run it');
+	const card = page.locator('details.delegation');
+	await expect(card.locator('summary')).toContainText('Done');
+	await card.locator('summary').click();
+	await expect(card.getByRole('listitem')).toHaveText(/bash\s+echo hello-from-bash\s+Denied/);
+	await expect(asks(page)).toHaveCount(0);
+	await expect(page.getByText('The tool said: hello-from-bash')).toHaveCount(0);
+});
+
+test('@name, completed from the keyboard, sends one message to an agent', async ({ page, mani }) => {
+	seed(mani.home);
+	writeFileSync(join(mani.home, 'agents/hermit.yaml'), agentYaml('hermit', 'policy: { tools: { default: allow } }\n'));
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await pick(page, 'Assistant', /Model only/);
+	await box(page).pressSequentially('@he');
+	const options = page.getByRole('listbox', { name: 'Agents to call for this message' }).getByRole('option');
+	await expect(options).toHaveText([/@helper/, /@hermit/]);
+	await page.screenshot({ path: 'test-results/mention.png', animations: 'disabled' });
+	await page.keyboard.press('ArrowDown');
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('Enter');
+	await expect(box(page)).toHaveValue('@helper ');
+	await expect(options).toHaveCount(0);
+	await page.keyboard.type('please read notes');
+	await page.keyboard.press('Enter');
+	const reply = page.locator('.msg.assistant', { hasText: 'The tool said: buy more coffee' });
+	await expect(reply.locator('.who')).toContainText('helper');
+
+	await say(page, 'hello');
+	await expect(page.locator('.msg.assistant', { hasText: 'Hello there, friend' }).locator('.who')).toContainText('llama3.2:3b');
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+	await page.reload();
+	await expect(reply.locator('.who')).toContainText('helper');
+	await expect(page.getByRole('button', { name: 'Model only', exact: true })).toBeVisible();
+});
+
+test('Customize writes the assistant of this folder once, and opens it', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	await page.goto(mani.url + '/chat');
+	await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+	await page.screenshot({ path: 'test-results/picker.png', animations: 'disabled' });
+	await page.getByRole('menuitem', { name: /Customize the assistant/ }).click();
+	await expect(page).toHaveURL(mani.url + '/agents/agents/assistant.yaml');
+	const file = join(mani.home, 'agents/assistant.yaml');
+	const mine = readFileSync(file, 'utf8').replace('Reads your files', 'Serves tea and reads your files');
+	expect(mine).toContain('Serves tea');
+
+	writeFileSync(file, mine);
+	await page.goto(mani.url + '/chat');
+	await expect(page.getByText(/Serves tea/)).toBeVisible();
+	await pick(page, 'Assistant', /Customize the assistant/);
+	await expect(page).toHaveURL(mani.url + '/agents/agents/assistant.yaml');
+	expect(readFileSync(file, 'utf8')).toBe(mine);
+
+	writeFileSync(file, mine + 'nonsense: 1\n');
+	await page.goto(mani.url + '/chat');
+	await page.getByRole('button', { name: 'Assistant', exact: true }).click();
+	await expect(page.getByText(/the included assistant answers until you fix it/)).toBeVisible();
+});
+
+test('a model without tools says so, and Model only takes over with the message', async ({ page, context, mani }) => {
+	await page.goto(mani.link);
+	await page.evaluate(async (baseUrl) => {
+		const r = await fetch('/api/providers/plain', {
+			method: 'PUT', headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ type: 'ollama', label: 'Plain', baseUrl, models: ['no-tools:1b'] })
+		});
+		if (!r.ok) throw new Error(await r.text());
+	}, mani.ollama);
+	await page.goto(mani.url + '/chat');
+	await say(page, 'slow hello');
+	await expect(page).toHaveURL(/\?c=/);
+	const other = await context.newPage(); // a tab opened during the reply names the model too
+	await other.goto(page.url());
+	await expect(other.getByText('Still answering.')).toBeVisible();
+	const refused = { hasText: 'no-tools:1b cannot use tools' };
+	const notice = page.getByRole('alert').filter(refused);
+	await expect(notice).toBeVisible();
+	await expect(other.getByRole('alert').filter(refused)).toBeVisible();
+	await other.close();
+	await page.screenshot({ path: 'test-results/no-tools.png', animations: 'disabled' });
+	await notice.getByRole('button', { name: 'Switch to Model only' }).click();
+	await expect(notice).toBeHidden();
+	await expect(box(page)).toHaveValue('slow hello');
+	await box(page).fill('hello');
+	await page.keyboard.press('Enter');
+	await expect(page.getByText('Hello there, friend')).toBeVisible();
 });

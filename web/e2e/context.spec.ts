@@ -21,6 +21,7 @@ test('model limits are detected, manually saved per model, and survive reload', 
 	await expect(page.getByLabel('Maximum input tokens', { exact: true })).toHaveValue('10000');
 });
 
+// ?agent= is the model alone: the prompt and the tools of the assistant do not fit in these small windows.
 test('unknown limits block first send, configure, then send and restore the meter', async ({ page, mani }) => {
 	await page.goto(mani.link);
 	await page.evaluate(async (baseUrl) => {
@@ -30,7 +31,7 @@ test('unknown limits block first send, configure, then send and restore the mete
 		});
 		if (!r.ok) throw new Error(await r.text());
 	}, mani.ollama);
-	await page.goto(mani.url + '/chat');
+	await page.goto(mani.url + '/chat?agent=');
 	await expect(page.getByText('Context unknown', { exact: true })).toBeVisible();
 	await page.getByLabel('Write a message…').fill('keep this draft');
 	await page.keyboard.press('Enter');
@@ -77,7 +78,7 @@ test('context meter persists independently of turn usage and excludes unsent dra
 
 test('configure reserves smaller requested output for small-window models', async ({ page, mani }) => {
 	await signInWithOllama(page, mani);
-	await page.goto(mani.url + '/chat');
+	await page.goto(mani.url + '/chat?agent=');
 	await expect(page.getByTestId('context-meter')).toContainText('Limits known');
 	await page.getByTestId('context-meter').locator('summary').click();
 	await page.getByTestId('context-meter').getByRole('button', { name: 'Configure limits' }).click();
@@ -93,6 +94,7 @@ test('configure reserves smaller requested output for small-window models', asyn
 	await expect(page.getByLabel('Requested output tokens', { exact: true })).toHaveValue('128');
 	await page.getByLabel('Requested output tokens', { exact: true }).fill('256');
 	await page.getByRole('button', { name: 'Save limits' }).click();
+	await expect(page.getByText('Requested output saved')).toBeVisible(); // a reload before it would drop the request
 	await page.reload();
 	await expect(page.getByLabel('Requested output tokens', { exact: true })).toHaveValue('256');
 });

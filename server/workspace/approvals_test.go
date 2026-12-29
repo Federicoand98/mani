@@ -42,7 +42,7 @@ func TestApprovals_ListsTheWaitingRequestsOldestFirst(t *testing.T) {
 		t.Fatalf("empty list = %#v, want []", l)
 	}
 	park(e, app.Approval{Agent: "a", Manifest: filepath.Join(e.dir, "sub", "a.yaml"), RunID: "r1",
-		Tool: "bash", Risk: "high", Preview: "rm -rf build"}, time.Hour)
+		Acting: "helper", Caller: "a", Tool: "bash", Risk: "high", Preview: "rm -rf build"}, time.Hour)
 	park(e, app.Approval{Agent: "", Manifest: filepath.Join(e.dir, "b.yaml"), RunID: "r2",
 		Tool: "write_file", Risk: "medium"}, time.Hour)
 
@@ -52,7 +52,7 @@ func TestApprovals_ListsTheWaitingRequestsOldestFirst(t *testing.T) {
 	}
 	a := l[0]
 	if a.ID == "" || a.Agent != "a" || a.Path != "sub/a.yaml" || a.RunID != "r1" ||
-		a.Tool != "bash" || a.Risk != "high" || a.Preview != "rm -rf build" {
+		a.Acting != "helper" || a.Caller != "a" || a.Tool != "bash" || a.Risk != "high" || a.Preview != "rm -rf build" {
 		t.Errorf("first = %+v", a)
 	}
 	if _, err := time.Parse(time.RFC3339, a.Expires); err != nil {

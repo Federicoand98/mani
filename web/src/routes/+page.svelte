@@ -74,7 +74,7 @@
 			{#each approvals.slice(0, 3) as a (a.id)}
 				<a class="step" href="/approvals">
 					<span class="tick warn"><Icon name="lock" /></span>
-					<span class="grow"><b class="sm">{t.asks(a.agent, a.tool)}</b><span class="sm mu ellipsis">{a.preview}</span></span>
+					<span class="grow"><b class="sm">{t.asks(a.acting || a.agent, a.tool)}</b><span class="sm mu ellipsis">{a.preview}</span></span>
 					<span class="cap num">{remaining(a.expires, now)}</span>
 				</a>
 			{/each}

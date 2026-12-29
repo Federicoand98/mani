@@ -19,7 +19,8 @@ test('a conversation: reply in streaming, saved in the folder, listed with its t
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/chat');
 	// Ollama lists its models in alphabetical order: the first is the default.
-	await expect(page.getByRole('heading', { name: 'Talk with llama3.2:3b' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Talk with the assistant' })).toBeVisible();
+	await expect(page.getByLabel('Model')).toHaveValue('ollama|llama3.2:3b');
 
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');

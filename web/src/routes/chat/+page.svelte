@@ -2,15 +2,18 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick } from 'svelte';
-	import { agentsApi, api } from '#lib/api/client.ts';
+	import { agentsApi, api, ApiError } from '#lib/api/client.ts';
 	import type { AgentSummary, ChatPart, ContextUsage, ModelLimits, Conversation, ConversationMeta } from '#lib/api/types.ts';
 	import type { ServerMsg } from '#lib/api/wire.ts';
+	import { ASSISTANT, ASSISTANT_FILE, cannotUseTools, complete, completions, mentioned } from '#lib/chat/agents.ts';
 	import { commandHelp, findModel, parseCommand, type Command } from '#lib/chat/commands.ts';
 	import { checkImage, readImage, type Attachment } from '#lib/chat/images.ts';
+	import { toItems } from '#lib/chat/items.ts';
 	import { ChatSocket, type SocketState } from '#lib/chat/socket.ts';
 	import { idle, reduce, start, type Ask, type Turn } from '#lib/chat/turn.ts';
 	import AskCard from '#lib/components/AskCard.svelte';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import DelegationCard from '#lib/components/DelegationCard.svelte';
 	import ToolCard from '#lib/components/ToolCard.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ContextMeter from '#lib/components/ContextMeter.svelte';
@@ -41,6 +44,7 @@
 	const limitsReady: Record<string, Promise<void>> = {}; // settles when limitsLoading ends
 	let visit = 0; // grows when another conversation opens or the page goes away
 	let waitingLimits = -1; // the visit whose message is waiting for the limits
+	let waitingAgents = false;
 	let limitsOpen = $state(false);
 	let images = $state<Attachment[]>([]);
 	let attachError = $state('');
@@ -56,19 +60,37 @@
 	let socket: ChatSocket | null = null;
 	let socketId = '';
 
-	// Who answers: an agent (a manifest path) or, when empty, the model alone (M3-10).
+	// Who answers: the assistant, an agent (a manifest path) or, when empty, the model alone (M8.5-2).
 	let agents = $state<AgentSummary[]>([]);
-	let agent = $state('');
+	let agent = $state(ASSISTANT);
 	let pickerOpen = $state(false);
-	agentsApi.list().then((r) => (agents = r.agents), () => {});
-	const agentInfo = $derived(agents.find((a) => a.path === agent));
+	const loadAgents = () => agentsApi.list().then((r) => void (agents = r.agents), () => {});
+	let firstAgents: Promise<void> | null = loadAgents().finally(() => (firstAgents = null));
+	// agents/assistant.yaml replaces the included assistant only while it is valid (M8.5-13).
+	const assistantFile = $derived(agents.find((a) => a.path === ASSISTANT_FILE));
+	const ownAssistant = $derived(assistantFile?.status === 'ok' ? assistantFile : undefined);
+	const isAssistant = $derived(agent === ASSISTANT);
+	const agentInfo = $derived(isAssistant ? ownAssistant : agents.find((a) => a.path === agent));
+	// The model picked in the chat answers, unless a manifest names its own.
+	const usesPicked = $derived(!agent || (isAssistant && !ownAssistant?.provider && !ownAssistant?.model));
+
+	// The message being answered: its text, and the agent called with @ (M8.5-14).
+	let lastSent = $state({ text: '', to: '', model: '' });
+	let caret = $state(0);
+	let mentionAt = $state(0); // the highlighted agent
+	let mentionClosed = $state(''); // the text Esc closed the list on
+	const offered = $derived(input === mentionClosed ? [] : completions(input, caret, agents));
+	const highlighted = $derived(Math.min(mentionAt, offered.length - 1));
 
 	const id = $derived(page.url.searchParams.get('c'));
 	const providers = $derived(enabledProviders());
 	const answering = $derived(turn.status === 'answering');
 	const busy = $derived(turn.status === 'busy');
-	const who = $derived(agent ? (agentInfo?.name ?? agent) : (current?.model ?? selected?.model ?? ''));
-	const contextModel = $derived(agent && agentInfo ? { provider: agentInfo.provider, model: agentInfo.model } : selected);
+	const nameOf = (a: string) => (a === ASSISTANT ? t.assistant : (agents.find((x) => x.path === a)?.name ?? a));
+	const who = $derived(agent ? nameOf(agent) : (current?.model ?? selected?.model ?? ''));
+	const liveWho = $derived(lastSent.to || who);
+	const noTools = $derived((!!agent || !!lastSent.to) && cannotUseTools(turn.error));
+	const contextModel = $derived(!usesPicked && agentInfo ? { provider: agentInfo.provider, model: agentInfo.model } : selected);
 	const limitsKey = $derived(contextModel ? `${contextModel.provider}|${contextModel.model}` : '');
 	const limitsProvider = $derived(app.providers.find((p) => p.name === contextModel?.provider) ?? null);
 	const knownLimits = $derived(hasInputLimit(mergedLimits(endpointLimits[limitsKey], limitsProvider?.modelLimits?.[contextModel?.model ?? ''])));
@@ -136,11 +158,12 @@
 		pending = null;
 		last = null;
 		notes = [];
+		lastSent = { text: '', to: '', model: '' };
 		context = null;
 		showList = false;
 		if (!want) {
 			current = null;
-			agent = page.url.searchParams.get('agent') ?? '';
+			agent = page.url.searchParams.get('agent') ?? ASSISTANT; // ?agent= is the model alone
 			return;
 		}
 		try {
@@ -162,6 +185,11 @@
 	}
 
 	async function onMessage(msg: ServerMsg) {
+		if (msg.type === 'busy') {
+			// The reply to a message sent from another tab or before a reload; after a reconnect it is still ours.
+			const to = msg.payload?.agent ?? '';
+			if (!pending || to !== lastSent.to) lastSent = { text: '', to, model: contextModel?.model ?? who };
+		}
 		const summarized = contextSummarized(context, msg);
 		context = reduceContext(context, msg);
 		if (summarized) note(m.context.summarized);
@@ -200,6 +228,7 @@
 				: null;
 		turn = { ...idle(), error: finished.error, ended: finished.ended };
 		loadList();
+		loadAgents(); // the reply may have written one
 		await scrollDown();
 	}
 
@@ -216,19 +245,31 @@
 			else await runCommand(cmd);
 			return;
 		}
-		if (!agent && !selected) return;
-		if (!agent && !knownLimits && checkingLimits) {
+		if (text.startsWith('@') && firstAgents) {
+			// Sent before the agents are known, an @name would go to the wrong one.
+			if (waitingAgents) return;
+			waitingAgents = true;
+			const at = visit;
+			await firstAgents;
+			waitingAgents = false;
+			if (visit !== at || input.trim() !== text) return;
+		}
+		const to = mentioned(text, agents);
+		if ((!agent || isAssistant) && !selected) return;
+		// Both the model alone and the included assistant summarize by the model's limits.
+		const needsLimits = !to && (!agent || (isAssistant && !ownAssistant));
+		if (needsLimits && !knownLimits && checkingLimits) {
 			if (waitingLimits === visit) return;
 			const at = visit;
-			const before = [images, selected];
+			const before = [images, selected, agent];
 			waitingLimits = at;
 			await tick(); // the effect that asks for the limits has run
 			await limitsReady[limitsKey];
 			if (waitingLimits === at) waitingLimits = -1;
 			// Only the message Enter was pressed on, where it was pressed.
-			if (visit !== at || answering || busy || agent || input.trim() !== text || images !== before[0] || selected !== before[1]) return;
+			if (visit !== at || answering || busy || agent !== before[2] || input.trim() !== text || images !== before[0] || selected !== before[1]) return;
 		}
-		if (!agent && !knownLimits) {
+		if (needsLimits && !knownLimits) {
 			if (limitsErrors[limitsKey]) toast(limitsErrors[limitsKey]);
 			limitsOpen = true;
 			return;
@@ -237,7 +278,7 @@
 		let cid = id;
 		if (!cid) {
 			try {
-				const c = await api.createConversation(agent ? { agent } : { provider: selected!.provider, model: selected!.model });
+				const c = await api.createConversation(answeredBy(agent));
 				cid = c.id;
 				current = c;
 				context = c.context ?? null;
@@ -259,14 +300,16 @@
 		images = [];
 		attachError = '';
 		last = null;
+		lastSent = { text, to: to?.mention ?? '', model: contextModel?.model ?? who };
 		turn = start(Date.now());
-		if (!agent && selected) setLastModel(selected.provider, selected.model);
+		if (usesPicked && selected) setLastModel(selected.provider, selected.model);
 		await scrollDown(true);
 		await socket?.send({
 			type: 'input',
 			input: text,
 			images: sent.map((i) => ({ media_type: i.mediaType, data: i.data })),
-			keep: getKeep()
+			keep: getKeep(),
+			agent: to?.path
 		});
 		resize();
 	}
@@ -279,10 +322,14 @@
 		socket?.send({ type: 'permission_response', request_id: ask.id, decision });
 	}
 
+	// What the API needs to know of who answers: the assistant and the model alone use the picked model.
+	const answeredBy = (path: string) =>
+		path && path !== ASSISTANT ? { agent: path } : { agent: path, provider: selected!.provider, model: selected!.model };
+
 	async function chooseAgent(path: string) {
 		pickerOpen = false;
 		if (path === agent) return;
-		if (!path && !selected) {
+		if ((!path || path === ASSISTANT) && !selected) {
 			toast(t.pickModelFirst);
 			return;
 		}
@@ -291,14 +338,46 @@
 			return;
 		}
 		try {
-			current = await api.updateConversation(current.id, path ? { agent: path } : { agent: '', provider: selected!.provider, model: selected!.model });
+			current = await api.updateConversation(current.id, answeredBy(path));
 			context = current.context ?? null;
 			agent = current.agent;
-			if (current.messages.length) note(path ? t.agentNow(agentInfo?.name ?? path) : t.modelAlone(selected!.model));
+			if (current.messages.length) note(!path ? t.modelAlone(selected!.model) : path !== ASSISTANT ? t.agentNow(nameOf(path)) : t.assistantNow((!usesPicked && ownAssistant?.model) || selected!.model));
 			loadList();
 		} catch (e) {
 			toast((e as Error).message);
 		}
+	}
+
+	// Customize (M8.5-13): the included assistant becomes a file of the folder. One
+	// that is already there is only opened.
+	async function customize() {
+		pickerOpen = false;
+		try {
+			if (!assistantFile) {
+				const included = await agentsApi.assistant();
+				await agentsApi.create(ASSISTANT_FILE, included.text);
+			}
+		} catch (e) {
+			if (!(e instanceof ApiError && e.status === 409)) return void toast((e as Error).message);
+		}
+		await goto('/agents/' + ASSISTANT_FILE);
+	}
+
+	// The model takes no tools: go on without them, with the message ready to send again.
+	async function toModelOnly() {
+		const { text } = lastSent;
+		await chooseAgent('');
+		if (agent) return; // the change was refused, and a toast says why
+		turn = idle();
+		if (!input) input = text;
+		await tick();
+		resize();
+		textarea?.focus();
+	}
+
+	function togglePicker() {
+		pickerOpen = !pickerOpen;
+		if (pickerOpen) loadAgents();
 	}
 
 	function note(text: string) {
@@ -351,7 +430,29 @@
 		chooseModel({ provider, model: rest.join('|') });
 	}
 
+	const readCaret = () => (caret = textarea?.selectionStart ?? 0);
+
+	async function pickMention(name: string) {
+		const next = complete(input, caret, name);
+		input = next.text;
+		mentionClosed = next.text; // "review" chosen: do not offer "review bot" at once
+		await tick();
+		textarea?.focus();
+		textarea?.setSelectionRange(next.caret, next.caret);
+		readCaret();
+	}
+
 	function onkeydown(e: KeyboardEvent) {
+		if (offered.length && !e.isComposing && !e.shiftKey) {
+			const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+			if (step || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') {
+				e.preventDefault();
+				if (step) mentionAt = (highlighted + step + offered.length) % offered.length;
+				else if (e.key === 'Escape') mentionClosed = input;
+				else pickMention(offered[highlighted].mention);
+				return;
+			}
+		}
 		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
 			e.preventDefault();
 			send();
@@ -451,42 +552,7 @@
 		...(pending ? [{ role: 'user', parts: pending }] : [])
 	]);
 	const forgetBefore = $derived(shown.length > keep ? shown.length - keep : -1);
-	// What the log shows: text stays a message, each tool call becomes a card,
-	// and a saved result is matched back to its call.
-	type Item =
-		| { kind: 'msg'; i: number; role: string; parts: ChatPart[] }
-		| { kind: 'tool'; i: number; name: string; input: string; result?: string; isError?: boolean };
-	const items = $derived.by(() => {
-		const out: Item[] = [];
-		shown.forEach((msg, i) => {
-			if (msg.role === 'tool') {
-				for (const p of msg.parts) {
-					const open = out.findLast((x): x is Extract<Item, { kind: 'tool' }> => x.kind === 'tool' && x.name === p.name && x.result === undefined);
-					if (open) {
-						open.result = p.text ?? '';
-						open.isError = p.isError;
-					}
-				}
-				return;
-			}
-			let text: ChatPart[] = [];
-			const flush = () => {
-				if (text.length) out.push({ kind: 'msg', i, role: msg.role, parts: text });
-				text = [];
-			};
-			for (const p of msg.parts) {
-				if (p.type === 'tool_call' && p.name === 'respond') {
-					// A structured answer arrives as a call to respond: show it as the reply.
-					text.push({ type: 'text', text: '```json\n' + JSON.stringify(JSON.parse(p.input || '{}'), null, 2) + '\n```' });
-				} else if (p.type === 'tool_call') {
-					flush();
-					out.push({ kind: 'tool', i, name: p.name ?? '', input: p.input ?? '' });
-				} else text.push(p);
-			}
-			flush();
-		});
-		return out;
-	});
+	const items = $derived(toItems(shown));
 	const firstItemOf = $derived(new Map(items.map((it, k) => [it.i, k] as const).reverse()));
 	const lastAssistant = $derived(items.findLastIndex((x) => x.kind === 'msg' && x.role === 'assistant'));
 
@@ -544,7 +610,7 @@
 						{:else}
 							<a href="/chat?c={c.id}" aria-current={c.id === id ? 'page' : undefined}>
 								<b>{c.title === '(no title)' ? t.untitled : c.title}</b>
-								<span>{c.agent ? (agents.find((a) => a.path === c.agent)?.name ?? c.agent) : c.model} - {relative(c.updatedAt)}{c.running ? ' - …' : ''}</span>
+								<span>{c.agent ? nameOf(c.agent) : c.model} - {relative(c.updatedAt)}{c.running ? ' - …' : ''}</span>
 							</a>
 							<div class="row-actions">
 								<button class="icon-btn" title={t.rename} aria-label="{t.rename} {c.title}" onclick={() => ((renaming = c.id), (renameText = c.title))}><Icon name="pencil" size={14} /></button>
@@ -564,8 +630,8 @@
 			<header class="conv-head">
 				<button class="icon-btn list-toggle" aria-label={t.listLabel} onclick={() => (showList = !showList)}><Icon name="runs" size={18} /></button>
 				<h1 class="title">{current && current.title !== '(no title)' ? current.title : t.untitled}</h1>
-				{#if agent ? agentInfo : selected}
-					{@const p = providers.find((x) => x.name === (agent ? agentInfo?.provider : selected?.provider))}
+				{#if contextModel}
+					{@const p = providers.find((x) => x.name === contextModel.provider)}
 					{#if p}
 						<span class="badge" class:local={p.local} class:warn={!p.local}>{#if p.local}<span class="dot"></span>{:else}<Icon name="net" size={12} />{/if}{p.label}</span>
 					{/if}
@@ -576,10 +642,10 @@
 				{#if !shown.length && !notes.length}
 					<div class="hello">
 						<div class="empty-icon"><Icon name="chat" size={24} /></div>
-						<h2>{t.helloTitle(agent ? (agentInfo?.name ?? agent) : (selected?.model ?? '…'))}</h2>
-						<p class="sm mu">{agent ? `${agentInfo?.description ? agentInfo.description + '. ' : ''}${t.helloAgent}` : t.helloBody}</p>
+						<h2>{t.helloTitle(isAssistant ? t.theAssistant : agent ? nameOf(agent) : (selected?.model ?? '…'))}</h2>
+						<p class="sm mu">{isAssistant && !ownAssistant ? t.assistantBody : agent ? `${agentInfo?.description ? agentInfo.description + '. ' : ''}${t.helloAgent}` : t.helloBody}</p>
 						<div class="suggestions">
-							{#each t.suggestions as s (s)}
+							{#each isAssistant ? t.suggestionsAssistant : t.suggestions as s (s)}
 								<button class="chip" onclick={() => ((input = s), textarea?.focus())}>{s}</button>
 							{/each}
 						</div>
@@ -595,13 +661,15 @@
 							<div class="forget" role="note"><span>{t.forgotten}</span> <a href="/settings">{t.forgottenHelp}</a></div>
 						{/if}
 					{/if}
-					{#if it.kind === 'tool'}
+					{#if it.kind === 'tool' && it.delegation}
+						<DelegationCard delegation={it.delegation} answer={it.result} />
+					{:else if it.kind === 'tool'}
 						<ToolCard name={it.name} input={it.input} result={it.result} isError={it.isError} />
 					{:else}
 						<ChatMessage
 							role={it.role}
 							parts={it.parts}
-							{who}
+							who={it.agent || who}
 							{showThinking}
 							thinking={k === lastAssistant && last ? last.thinking : ''}
 							thinkingMs={last?.thinkingMs ?? 0}
@@ -614,16 +682,18 @@
 				{/each}
 
 				{#if answering && (turn.thinking || !turn.segments.length)}
-					<ChatMessage role="assistant" parts={[]} {who} streaming={!turn.segments.length} {showThinking} thinking={turn.thinking} thinkingMs={turn.thinkingMs} thinkingLive={!turn.firstTokenAt} />
+					<ChatMessage role="assistant" parts={[]} who={liveWho} streaming={!turn.segments.length} {showThinking} thinking={turn.thinking} thinkingMs={turn.thinkingMs} thinkingLive={!turn.firstTokenAt} />
 				{/if}
 				{#if answering || busy}
 					{#each turn.segments as seg, k (k)}
 						{#if seg.kind === 'text'}
-							<ChatMessage role="assistant" parts={[{ type: 'text', text: seg.text }]} {who} streaming={answering && k === turn.segments.length - 1} />
+							<ChatMessage role="assistant" parts={[{ type: 'text', text: seg.text }]} who={liveWho} streaming={answering && k === turn.segments.length - 1} />
 						{:else if seg.kind === 'tool'}
 							<ToolCard name={seg.name} input={seg.input} result={seg.result} isError={seg.isError} running={answering && seg.result === undefined} />
+						{:else if seg.kind === 'delegation'}
+							<DelegationCard delegation={seg.delegation} answer={seg.delegation.answer} />
 						{:else}
-							<AskCard ask={seg} agent={who} onanswer={(d) => answer(seg, d)} />
+							<AskCard ask={seg} agent={liveWho} onanswer={(d) => answer(seg, d)} />
 						{/if}
 					{/each}
 				{/if}
@@ -634,7 +704,16 @@
 				{#if turn.ended === 'cancelled'}
 					<p class="system">{t.stopped}</p>
 				{/if}
-				{#if turn.error}
+				{#if turn.error && noTools}
+					<div class="banner error notice" role="alert">
+						<Icon name="tool" />
+						<span class="grow">
+							<b>{lastSent.to ? t.noToolsMention(lastSent.to) : t.noTools(lastSent.model)}</b>
+							{lastSent.to ? t.noToolsMentionBody : t.noToolsBody}
+						</span>
+						{#if !lastSent.to}<button class="btn secondary small" onclick={toModelOnly}>{t.toModelOnly}</button>{/if}
+					</div>
+				{:else if turn.error}
 					<div class="banner error notice" role="alert"><Icon name="x" /><span>{turn.error}</span></div>
 				{/if}
 			</div>
@@ -649,6 +728,17 @@
 
 			<form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
 				<div class="box">
+					{#if offered.length}
+						<ul class="mentions" id="chat-mentions" role="listbox" aria-label={t.mentionLabel}>
+							{#each offered as a, i (a.path)}
+								<!-- svelte-ignore a11y_click_events_have_key_events -- the text box has the focus and handles the keys -->
+								<li id="mention-{i}" role="option" aria-selected={i === highlighted} onmousedown={(e) => e.preventDefault()} onclick={() => pickMention(a.mention)}>
+									<b>@{a.mention}</b><span>{a.description || a.path}</span>
+								</li>
+							{/each}
+						</ul>
+					{/if}
+					<span class="sr-only" role="status">{offered.length ? t.mentionCount(offered.length) : ''}</span>
 					{#if images.length}
 						<div class="attachments">
 							{#each images as img, i (img.url)}
@@ -666,8 +756,14 @@
 						bind:value={input}
 						rows="1"
 						placeholder={t.placeholder}
-						disabled={busy || (!agent && !selected)}
-						oninput={resize}
+						disabled={busy || ((!agent || isAssistant) && !selected)}
+						aria-autocomplete="list"
+						aria-controls={offered.length ? 'chat-mentions' : undefined}
+						aria-activedescendant={offered.length ? `mention-${highlighted}` : undefined}
+						oninput={() => (resize(), readCaret(), (mentionAt = 0), (mentionClosed = ''))}
+						onselect={readCaret}
+						onclick={readCaret}
+						onkeyup={readCaret}
 						{onkeydown}
 						{onpaste}
 					></textarea>
@@ -675,16 +771,21 @@
 						<button type="button" class="icon-btn" aria-label={t.attach} title={t.attach} onclick={() => fileInput?.click()}><Icon name="image" size={16} /></button>
 						<input bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="sr-only" tabindex="-1" onchange={(e) => (addFiles((e.target as HTMLInputElement).files ?? []), ((e.target as HTMLInputElement).value = ''))} />
 						<div class="pick-wrap">
-							{#if agent}
-								<span class="achip"><Icon name="agent" size={14} /><button type="button" aria-haspopup="true" aria-label={t.changeAgent} onclick={() => (pickerOpen = !pickerOpen)}>{agentInfo?.name ?? agent}</button><button type="button" aria-label={t.removeAgent} onclick={() => chooseAgent('')} disabled={answering || busy}><Icon name="x" size={12} /></button></span>
+							{#if agent && !isAssistant}
+								<span class="achip"><Icon name="agent" size={14} /><button type="button" aria-haspopup="true" aria-label={t.changeAgent} onclick={togglePicker}>{nameOf(agent)}</button><button type="button" aria-label={t.removeAgent} onclick={() => chooseAgent(ASSISTANT)} disabled={answering || busy}><Icon name="x" size={12} /></button></span>
 							{:else}
-								<button type="button" class="chip-btn" aria-haspopup="true" onclick={() => (pickerOpen = !pickerOpen)} disabled={answering || busy}><Icon name="plus" size={14} />{t.agent}</button>
+								<button type="button" class="chip-btn" aria-haspopup="true" title={t.changeAgent} onclick={togglePicker} disabled={answering || busy}><Icon name={isAssistant ? 'agent' : 'chat'} size={14} />{isAssistant ? t.assistant : t.modelOnly}</button>
 							{/if}
 							{#if pickerOpen}
 								<div class="pop" role="menu">
 									<div class="cap pop-h">{t.pickAgentTitle}</div>
-									<button type="button" role="menuitem" aria-current={!agent ? 'true' : undefined} onclick={() => chooseAgent('')}><b>{t.noAgent}</b><span>{t.noAgentBody}</span></button>
-									{#each agents as a (a.path)}
+									<button type="button" role="menuitem" aria-current={isAssistant ? 'true' : undefined} onclick={() => chooseAgent(ASSISTANT)}>
+										<b>{t.assistant}</b><span>{ownAssistant ? ownAssistant.description || ASSISTANT_FILE : t.assistantBody}</span>
+										{#if assistantFile && !ownAssistant}<span class="broken">{t.assistantBroken}</span>{/if}
+									</button>
+									<button type="button" role="menuitem" class="sub" onclick={customize}><b>{t.customize}</b><span>{assistantFile ? t.customizeOpen : t.customizeBody}</span></button>
+									<button type="button" role="menuitem" aria-current={!agent ? 'true' : undefined} onclick={() => chooseAgent('')}><b>{t.modelOnly}</b><span>{t.modelOnlyBody}</span></button>
+									{#each agents.filter((a) => a.path !== ASSISTANT_FILE) as a (a.path)}
 										<button type="button" role="menuitem" disabled={a.status === 'invalid'} aria-current={a.path === agent ? 'true' : undefined} onclick={() => chooseAgent(a.path)}>
 											<b>{a.name}</b><span>{a.description || a.path}</span><span class="cap">{a.tools} tools - {a.model}{a.status !== 'ok' ? ' - ' + (a.status === 'invalid' ? 'YAML not valid' : `${a.problems} problems`) : ''}</span>
 										</button>
@@ -694,9 +795,9 @@
 								</div>
 							{/if}
 						</div>
-						{#if agent}<span class="cap mono">{agentInfo?.model ?? ''}</span>{/if}
+						{#if !usesPicked}<span class="cap mono">{agentInfo?.model ?? ''}</span>{/if}
 						<label class="sr-only" for="chat-model">{t.model}</label>
-						<select hidden={!!agent} id="chat-model" class="input model" value={selected ? `${selected.provider}|${selected.model}` : ''} onchange={onModelChange} disabled={answering || busy}>
+						<select hidden={!usesPicked} id="chat-model" class="input model" value={selected ? `${selected.provider}|${selected.model}` : ''} onchange={onModelChange} disabled={answering || busy}>
 							{#each providers as p (p.name)}
 								<optgroup label={p.label}>
 									{#each models[p.name] ?? [] as mo (mo)}
@@ -918,6 +1019,54 @@
 		flex-direction: column;
 		gap: 2px;
 	}
+	.pop button.sub {
+		margin-left: 14px;
+	}
+	.pop button.sub b {
+		font-size: 13px;
+	}
+	.pop button .broken {
+		color: var(--er);
+	}
+	.mentions {
+		position: absolute;
+		bottom: calc(100% + 6px);
+		left: 0;
+		right: 0;
+		max-height: 280px;
+		overflow: auto;
+		margin: 0;
+		padding: 6px;
+		list-style: none;
+		background: var(--sf);
+		border: 1px solid var(--bd);
+		border-radius: 12px;
+		box-shadow: var(--sh3);
+		z-index: 40;
+	}
+	.mentions li {
+		display: flex;
+		align-items: baseline;
+		gap: 10px;
+		padding: 7px 10px;
+		border-radius: 8px;
+		cursor: pointer;
+	}
+	.mentions li:hover,
+	.mentions li[aria-selected='true'] {
+		background: var(--prt);
+	}
+	.mentions b {
+		font-size: 14px;
+		white-space: nowrap;
+	}
+	.mentions span {
+		font-size: 12.5px;
+		color: var(--mu);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.pop-h {
 		padding: 6px 10px;
 	}
@@ -1073,6 +1222,7 @@
 		border-top: 1px solid var(--bd);
 	}
 	.box {
+		position: relative;
 		max-width: 760px;
 		margin: 0 auto;
 		border: 1px solid var(--bs);

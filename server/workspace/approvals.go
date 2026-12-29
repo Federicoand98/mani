@@ -25,7 +25,7 @@ func (s *Server) handleListApprovals(w http.ResponseWriter, _ *http.Request) {
 		if name == "" && path != "" {
 			name = strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 		}
-		out.Approvals = append(out.Approvals, Approval{ID: a.ID, Agent: name, Path: path, RunID: a.RunID,
+		out.Approvals = append(out.Approvals, Approval{ID: a.ID, Agent: name, Path: path, RunID: a.RunID, Acting: a.Acting, Caller: a.Caller,
 			Tool: a.Tool, Risk: a.Risk, Preview: a.Preview, Expires: stamp(a.Expires)})
 	}
 	writeJSON(w, http.StatusOK, out)

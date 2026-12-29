@@ -98,6 +98,8 @@ const a = (path: string) => '/agents/file/' + path.split('/').map(encodeURICompo
 
 export const agentsApi = {
 	list: () => call<AgentList>('GET', '/agents'),
+	/** The included assistant, as the file that would replace it. */
+	assistant: () => call<AgentFile>('GET', '/assistant'),
 	get: (path: string) => call<AgentFile>('GET', a(path)),
 	save: (path: string, body: AgentWrite) => call<AgentFile>('PUT', a(path), body),
 	create: (path: string, text: string) => call<AgentFile>('POST', a(path), { text }),

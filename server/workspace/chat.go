@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,6 +60,10 @@ type chats struct {
 	// assistant hands out the Runtime of the assistant on a model (Server.acquireAssistant).
 	assistant func(ctx context.Context, st session.Store, provider, model string) (*app.Runtime, func(), error)
 
+	// mentioned hands out the Runtime of an agent called for one message, and its
+	// name (Server.acquireMentioned).
+	mentioned func(ctx context.Context, st session.Store, rel, provider, model string) (*app.Runtime, func(), string, error)
+
 	// allowed holds "Allow for this conversation" answers, per conversation and
 	// scope: one tool of one agent (M8.5-12). It lives as long as mani web: the
 	// answer never changes the manifest (M3-8), and an edit that redefines the tool ends it.
@@ -74,6 +79,7 @@ type draft struct {
 }
 
 type turn struct {
+	agent   string // called for this message only (M8.5-14)
 	cancel  context.CancelFunc
 	mu      sync.Mutex
 	subs    map[*subscriber]bool
@@ -335,11 +341,11 @@ func (c *chats) toDTO(sess *session.Session) Conversation {
 		Messages: []ChatMessage{},
 	}
 	names := map[string]string{} // tool_use id → tool name, for the results
-	for _, m := range sess.Memory().Messages() {
+	for i, m := range sess.Memory().Messages() {
 		if m.Role == core.RoleSystem {
 			continue
 		}
-		msg := ChatMessage{Role: string(m.Role), Parts: []ChatPart{}}
+		msg := ChatMessage{Role: string(m.Role), Agent: sess.AnsweredBy[i], Parts: []ChatPart{}}
 		for _, b := range m.Content {
 			switch v := b.(type) {
 			case core.TextBlock:
@@ -349,7 +355,11 @@ func (c *chats) toDTO(sess *session.Session) Conversation {
 			case core.ToolUseBlock:
 				names[v.ID] = v.Name
 				in, _ := json.Marshal(v.Input)
-				msg.Parts = append(msg.Parts, ChatPart{Type: "tool_call", Name: v.Name, Input: string(in)})
+				part := ChatPart{Type: "tool_call", Name: v.Name, Input: string(in)}
+				if d, ok := sess.Delegations[v.ID]; ok && v.Name == "delegate" {
+					part.Delegation = toDelegation(d)
+				}
+				msg.Parts = append(msg.Parts, part)
 			case core.ToolResultBlock:
 				msg.Parts = append(msg.Parts, ChatPart{Type: "tool_result", Name: names[v.ToolUseID], Text: v.Content, IsError: v.IsError})
 			}
@@ -357,6 +367,15 @@ func (c *chats) toDTO(sess *session.Session) Conversation {
 		if len(msg.Parts) > 0 {
 			out.Messages = append(out.Messages, msg)
 		}
+	}
+	return out
+}
+
+func toDelegation(d session.Delegation) *Delegation {
+	out := &Delegation{Agent: d.Agent, Task: d.Task, Status: string(d.Status),
+		InputTokens: d.InputTokens, OutputTokens: d.OutputTokens, Tools: []DelegationTool{}}
+	for _, t := range d.Tools {
+		out.Tools = append(out.Tools, DelegationTool{Name: t.Name, Arg: t.Arg, Agent: t.Agent, Status: string(t.Status)})
 	}
 	return out
 }
@@ -443,7 +462,7 @@ func (c *chats) attach(id string, sub *subscriber) {
 		waiting = append(waiting, a.msg)
 	}
 	t.mu.Unlock()
-	sub.send(wire.ServerMsg{Type: "busy"})
+	sub.send(wire.ServerMsg{Type: "busy", Payload: wire.Busy{Agent: t.agent}})
 	for _, m := range waiting { // a reopened tab can still answer
 		sub.send(m)
 	}
@@ -497,14 +516,14 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		c.mu.Unlock()
 		return errors.New("no such conversation")
 	}
-	rt, release, err := c.runtimeFor(sess, st, keep)
+	rt, release, answeredBy, err := c.runtimeFor(sess, st, keep, msg.Agent)
 	if err != nil {
 		c.mu.Unlock()
 		return err
 	}
 
 	ctx, cancel := context.WithCancel(app.WithSource(c.ctx, "web"))
-	t := &turn{cancel: cancel, subs: map[*subscriber]bool{sub: true}, pending: map[string]*ask{}}
+	t := &turn{agent: answeredBy, cancel: cancel, subs: map[*subscriber]bool{sub: true}, pending: map[string]*ask{}}
 	c.turns[id] = t
 	c.wg.Add(1)
 	c.mu.Unlock()
@@ -513,6 +532,7 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 	for i, img := range images {
 		attachments[i] = img
 	}
+	from := len(sess.Memory().Messages())
 	events, _ := rt.ExecuteIn(ctx, sess, msg.Input, attachments...)
 
 	go func() {
@@ -520,7 +540,11 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 		defer cancel()
 		defer release()
 		var last wire.ServerMsg
+		delegations := map[string]session.Delegation{}
 		for ev := range events {
+			if p, ok := ev.Payload.(app.DelegationPayload); ok {
+				delegations[p.ID] = p.Delegation
+			}
 			if ev.Type == app.EventPermissionRequest {
 				c.ask(id, t, ev.Payload.(app.PermissionRequestPayload))
 				continue
@@ -538,6 +562,21 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 				t.broadcast(m)
 			}
 		}
+		// The run is over: nobody else touches the session.
+		if len(delegations) > 0 {
+			if sess.Delegations == nil {
+				sess.Delegations = map[string]session.Delegation{}
+			}
+			maps.Copy(sess.Delegations, delegations)
+		}
+		if answeredBy != "" {
+			if sess.AnsweredBy == nil {
+				sess.AnsweredBy = map[int]string{}
+			}
+			for i := range sess.Memory().Messages()[from:] {
+				sess.AnsweredBy[from+i] = answeredBy
+			}
+		}
 		// ExecuteIn saves on success and on cancel, not on error: save always,
 		// so the question survives a provider that refused to answer.
 		if err := st.Save(sess); err != nil && last.Type != "error" {
@@ -551,12 +590,22 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 	return nil
 }
 
-// runtimeFor picks who answers: the assistant, the conversation's agent (shared
-// Runtime) or the model alone (built for this reply). Called with c.mu held.
-func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int) (*app.Runtime, func(), error) {
+// runtimeFor picks who answers: the agent called for this message, with its name,
+// or the one of the conversation. Called with c.mu held.
+func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int, mentioned string) (*app.Runtime, func(), string, error) {
 	if d := c.drafts[sess.ID]; d != nil {
-		return d.rt, func() {}, nil
+		return d.rt, func() {}, "", nil
 	}
+	if mentioned != "" {
+		return c.mentioned(c.ctx, st, mentioned, sess.Provider, sess.Model)
+	}
+	rt, release, err := c.usualRuntime(sess, st, keep)
+	return rt, release, "", err
+}
+
+// usualRuntime is that of the assistant, of the conversation's agent (shared) or
+// of the model alone (built for this reply).
+func (c *chats) usualRuntime(sess *session.Session, st session.Store, keep int) (*app.Runtime, func(), error) {
 	if sess.Agent == assistantAgent {
 		return c.assistant(c.ctx, st, sess.Provider, sess.Model)
 	}

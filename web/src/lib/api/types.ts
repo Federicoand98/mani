@@ -132,6 +132,7 @@ export interface Conversation extends ConversationMeta {
 }
 export interface ChatMessage {
   role: string; // "user" or "assistant"
+  agent?: string; // who answered this message only, called with @name; "" = whoever answers the conversation
   parts: ChatPart[];
 }
 /**
@@ -146,6 +147,27 @@ export interface ChatPart {
   name?: string;
   input?: string;
   isError?: boolean;
+  /**
+   * Of a tool_call to delegate: what the called agent did. Its answer is the tool_result.
+   */
+  delegation?: Delegation;
+}
+/**
+ * Delegation is wire.Delegation as saved with the conversation.
+ */
+export interface Delegation {
+  agent: string;
+  task: string;
+  status: string;
+  input_tokens: number /* int */;
+  output_tokens: number /* int */;
+  tools: DelegationTool[];
+}
+export interface DelegationTool {
+  name: string;
+  arg: string;
+  agent?: string;
+  status: string;
 }
 /**
  * ConversationInput creates or edits a conversation. Empty fields keep what is
@@ -181,6 +203,11 @@ export interface AgentSummary {
    * from the console (M7-11): no run of this agent opens a browser.
    */
   needsSignIn: boolean;
+  /**
+   * What calls it from a chat, with @ or through delegate: the name, or the
+   * path when another agent has the same name; "" for one with problems.
+   */
+  mention: string;
 }
 export interface AgentList {
   agents: AgentSummary[];
@@ -407,6 +434,8 @@ export interface Approval {
   agent: string; // identity.name, else the file name
   path: string; // the manifest, relative to the folder; "" when unknown
   runId: string;
+  acting?: string; // who wants to use the tool, when Agent delegated the work
+  caller?: string; // who called it; alone, for a subagent without a name
   tool: string;
   risk: string;
   preview: string;

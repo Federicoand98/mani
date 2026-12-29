@@ -270,18 +270,38 @@ func (s *Server) folderAgents() ([]app.AgentRef, error) {
 	// The order of the Agents list, which is not the one of the walk.
 	slices.SortFunc(valid, func(a, b found) int { return strings.Compare(a.Path, b.Path) })
 
+	summaries := make([]AgentSummary, len(valid))
+	for i, a := range valid {
+		summaries[i] = a.AgentSummary
+	}
+	names := callNames(summaries)
 	var out []app.AgentRef
-	taken := map[string]bool{}
 	for _, a := range valid {
+		if name, ok := names[a.Path]; ok {
+			out = append(out, app.AgentRef{Name: name, Description: oneLine(a.Description), File: a.abs})
+		}
+	}
+	return out, err
+}
+
+// callNames gives each valid agent, by path, the name that calls it. agents are
+// in path order: the first with an identity.name keeps it, the path tells the
+// others apart.
+func callNames(agents []AgentSummary) map[string]string {
+	out, taken := map[string]string{}, map[string]bool{}
+	for _, a := range agents {
+		if a.Status != "ok" {
+			continue
+		}
 		for _, name := range []string{oneLine(a.Name), strings.TrimSuffix(a.Path, path.Ext(a.Path)), a.Path} {
 			if !taken[name] {
 				taken[name] = true
-				out = append(out, app.AgentRef{Name: name, Description: oneLine(a.Description), File: a.abs})
+				out[a.Path] = name
 				break
 			}
 		}
 	}
-	return out, err
+	return out
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

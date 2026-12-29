@@ -5,7 +5,7 @@ import type { AgentSummary } from '#lib/api/types.ts';
 
 const agents: AgentSummary[] = [
 	{
-		path: 'agents/digest.yaml', needsSignIn: false,
+		path: 'agents/digest.yaml', needsSignIn: false, mention: '',
 		name: 'digest',
 		description: 'Summarizes the inbox every half hour.',
 		provider: 'ollama',
@@ -18,7 +18,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'team/ops/watcher.yaml', needsSignIn: false,
+		path: 'team/ops/watcher.yaml', needsSignIn: false, mention: '',
 		name: 'watcher',
 		description: 'Keeps an eye on the logs.',
 		provider: 'anthropic',
@@ -31,7 +31,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'broken.yaml', needsSignIn: false,
+		path: 'broken.yaml', needsSignIn: false, mention: '',
 		name: 'broken',
 		description: '',
 		provider: 'openai',
@@ -44,7 +44,7 @@ const agents: AgentSummary[] = [
 		startError: ''
 	},
 	{
-		path: 'a.yaml', needsSignIn: false,
+		path: 'a.yaml', needsSignIn: false, mention: '',
 		name: 'docs-helper',
 		description: '',
 		provider: 'ollama',
@@ -163,7 +163,7 @@ it('marks an agent that cannot start with a badge that tells why, none otherwise
 
 it('marks an agent that needs sign-in with a badge that opens its MCP servers, not with Cannot start (M7-11)', async () => {
 	agents.push({
-		path: 'team/docs.yaml', needsSignIn: true,
+		path: 'team/docs.yaml', needsSignIn: true, mention: '',
 		name: 'docs-reader',
 		description: '',
 		provider: 'ollama',

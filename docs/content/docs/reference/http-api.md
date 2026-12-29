@@ -132,6 +132,7 @@ are JSON, one per frame.
 | `tool_call` | `{ name, input }` | a tool is about to run |
 | `tool_result` | `{ name, result, is_error }` | how it went |
 | `usage` | `{ input, output }` | tokens consumed |
+| `delegation` | `{ id, agent, task, status, input_tokens, output_tokens, tools, answer }` | how a call to `delegate` is going |
 | `permission_request` | `{ request_id, agent, caller, tool_name, risk_level, input, preview }` | approval needed |
 | `structured` | the schema object | the structured result, when a schema is declared |
 | `done` | — | the turn finished |
@@ -145,6 +146,11 @@ Payloads sit under `payload`:
 { "type": "tool_result", "payload": { "name": "read", "result": "...", "is_error": false } }
 { "type": "done" }
 ```
+
+A `delegation` is sent again whenever something changes, and replaces the one before with the same
+`id`. `status` is `running`, `done`, `error` or `cancelled`; `answer` comes last. Each of `tools`
+has `name`, `arg` (what it acts on, shortened), `status`, which can also be `blocked`, and `agent`
+when an agent further down used it.
 
 ## The permission flow
 

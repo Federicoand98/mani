@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run, RunEvent } from '#lib/api/types.ts';
-import { journalOn, apiQuery, decisionText, DEFAULT_FILTERS, duration, filtersFrom, filtersQuery, groupRuns, timeline } from './runs.ts';
+import { journalOn, apiQuery, decisionText, DEFAULT_FILTERS, duration, filtersFrom, filtersQuery, groupRuns, timeline, whoActs } from './runs.ts';
 
 const run = (id: string, o: Partial<Run> = {}): Run => ({
 	id,
@@ -85,6 +85,14 @@ describe('decisionText', () => {
 });
 
 const ev = (seq: number, kind: string, data: Record<string, unknown>, depth = 0): RunEvent => ({ seq, at: '', depth, kind, data });
+
+it.each([
+	[{ agent: 'helper', caller: 'lead' }, 'helper'],
+	[{ caller: 'lead' }, 'subagent of lead'],
+	[{}, '']
+])('says who acts: %o', (data, want) => {
+	expect(whoActs(ev(0, 'tool_call', data, 1))).toBe(want);
+});
 
 describe('timeline', () => {
 	it('reads each tool call as one step with its answer and its result', () => {

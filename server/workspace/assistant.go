@@ -5,7 +5,9 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/Federicoand98/mani/app"
@@ -70,6 +72,43 @@ func (s *Server) acquireAssistant(ctx context.Context, st session.Store, provide
 	}
 	rt.WithSessionStore(conversationsOnly{st})
 	return rt, rt.Close, nil
+}
+
+// acquireMentioned returns the Runtime of the agent at rel, called by the user for
+// one message (M8.5-14), and the name it goes by. Nobody delegates to it, so only
+// its own permissions hold. provider and model are those of the conversation.
+func (s *Server) acquireMentioned(ctx context.Context, st session.Store, rel, provider, model string) (*app.Runtime, func(), string, error) {
+	abs, err := s.resolve(rel, true)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	agents, err := s.folderAgents()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	name := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+	for _, a := range agents {
+		if a.File == abs {
+			name = a.Name
+		}
+	}
+	var rt *app.Runtime
+	var release func()
+	if rel == assistantFile && provider != "" && model != "" { // a conversation of another agent may have no model
+		rt, release, err = s.acquireAssistant(ctx, st, provider, model)
+	} else {
+		rt, release, err = s.acquireChatAgent(ctx, rel, "", "")
+	}
+	return rt, release, name, err
+}
+
+// handleGetAssistant gives the included assistant as the file that would replace
+// it, for the console to save as agents/assistant.yaml.
+func (s *Server) handleGetAssistant(w http.ResponseWriter, _ *http.Request) {
+	yaml := strings.ReplaceAll(string(assistantYAML), "\r\n", "\n")
+	_, text, _ := strings.Cut(yaml, "\n\n") // without the comment about the included one
+	text = "# The assistant of this folder: it answers in the chat instead of the one included in mani.\n\n" + text
+	writeJSON(w, http.StatusOK, AgentFile{Path: assistantFile, Text: text, Version: version([]byte(text)), Problems: []Problem{}})
 }
 
 // assistantReplacement is the user's own assistant. One with problems does not

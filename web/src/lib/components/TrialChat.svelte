@@ -8,6 +8,7 @@
 	import { idle, reduce, start, type Ask, type Segment, type Turn } from '../chat/turn.ts';
 	import { getKeep } from '../prefs.ts';
 	import AskCard from './AskCard.svelte';
+	import DelegationCard from './DelegationCard.svelte';
 	import ChatMessage from './ChatMessage.svelte';
 	import Icon from './Icon.svelte';
 	import ToolCard from './ToolCard.svelte';
@@ -98,6 +99,7 @@
 				{#each h.segments as s, k (k)}
 					{#if s.kind === 'text'}<ChatMessage role="assistant" parts={[{ type: 'text', text: s.text }]} {who} />
 					{:else if s.kind === 'tool'}<ToolCard name={s.name} input={s.input} result={s.result} isError={s.isError} />
+					{:else if s.kind === 'delegation'}<DelegationCard delegation={s.delegation} answer={s.delegation.answer} />
 					{:else}<AskCard ask={s} agent={who} onanswer={() => {}} />{/if}
 				{/each}
 				{#if h.error}<div class="banner error" role="alert"><Icon name="x" /><span>{h.error}</span></div>{/if}
@@ -108,6 +110,7 @@
 			{#each turn.segments as s, k (k)}
 				{#if s.kind === 'text'}<ChatMessage role="assistant" parts={[{ type: 'text', text: s.text }]} {who} streaming={k === turn.segments.length - 1} />
 				{:else if s.kind === 'tool'}<ToolCard name={s.name} input={s.input} result={s.result} isError={s.isError} running={s.result === undefined} />
+				{:else if s.kind === 'delegation'}<DelegationCard delegation={s.delegation} answer={s.delegation.answer} />
 				{:else}<AskCard ask={s} agent={who} onanswer={(d) => answer(s, d)} />{/if}
 			{/each}
 		{/if}

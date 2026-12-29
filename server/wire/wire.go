@@ -14,7 +14,8 @@ type ClientMsg struct {
 	Type      string  `json:"type"` // "input", "cancel" or "permission_response"
 	Input     string  `json:"input,omitempty"`
 	Images    []Image `json:"images,omitempty"`
-	Keep      int     `json:"keep,omitempty"` // messages the model remembers (mani web only)
+	Keep      int     `json:"keep,omitempty"`  // messages the model remembers (mani web only)
+	Agent     string  `json:"agent,omitempty"` // the manifest that answers this message only (mani web only)
 	RequestID string  `json:"request_id,omitempty"`
 	Decision  string  `json:"decision,omitempty"` // allow_once | allow_always | allow_conversation (mani web) | deny
 }
@@ -27,11 +28,16 @@ type Image struct {
 
 // ServerMsg is what mani sends. Type names the payload: token and thinking
 // carry Token, tool_call ToolCall, tool_result ToolResult, usage Usage,
-// permission_request PermissionRequest, error Error; done, cancelled and busy
-// carry none; structured carries the agent's JSON answer as is.
+// permission_request PermissionRequest, delegation Delegation, error Error; done and cancelled
+// carry none; busy carries Busy; structured carries the agent's JSON answer as is.
 type ServerMsg struct {
 	Type    string `json:"type"`
 	Payload any    `json:"payload,omitempty"`
+}
+
+// Busy tells a tab just opened that a reply is being written (mani web).
+type Busy struct {
+	Agent string `json:"agent,omitempty"` // called for this message only; "" = whoever answers the conversation
 }
 
 type Token struct {
@@ -47,6 +53,28 @@ type ToolResult struct {
 	Name    string `json:"name"`
 	Result  string `json:"result"`
 	IsError bool   `json:"is_error"`
+}
+
+// Delegation is a call to delegate as it stands now, sent again whenever it
+// changes: a message replaces the one before with the same id.
+type Delegation struct {
+	ID           string           `json:"id"`
+	Agent        string           `json:"agent"` // who was called; "" for a subagent without a name
+	Task         string           `json:"task"`
+	Status       string           `json:"status"` // running | done | error | cancelled
+	InputTokens  int              `json:"input_tokens"`
+	OutputTokens int              `json:"output_tokens"`
+	Tools        []DelegationTool `json:"tools"`
+	Answer       string           `json:"answer,omitempty"` // what the caller got back, once it did
+}
+
+// DelegationTool is a call made during a delegation, by the called agent or by
+// one further down.
+type DelegationTool struct {
+	Name   string `json:"name"`
+	Arg    string `json:"arg"`             // what it acts on, shortened
+	Agent  string `json:"agent,omitempty"` // who used it, when it is not the called agent itself
+	Status string `json:"status"`          // running | done | error | cancelled | blocked
 }
 
 type Usage struct {
@@ -105,6 +133,16 @@ func FromEvent(ev app.Event) (ServerMsg, bool) {
 	case app.EventToolResult:
 		p := ev.Payload.(app.ToolCallResultPayload)
 		return ServerMsg{Type: "tool_result", Payload: ToolResult{Name: p.Name, Result: p.Result, IsError: p.IsError}}, true
+	case app.EventDelegation:
+		p := ev.Payload.(app.DelegationPayload)
+		tools := make([]DelegationTool, len(p.Tools))
+		for i, t := range p.Tools {
+			tools[i] = DelegationTool{Name: t.Name, Arg: t.Arg, Agent: t.Agent, Status: string(t.Status)}
+		}
+		return ServerMsg{Type: "delegation", Payload: Delegation{
+			ID: p.ID, Agent: p.Agent, Task: p.Task, Status: string(p.Status),
+			InputTokens: p.InputTokens, OutputTokens: p.OutputTokens, Tools: tools, Answer: p.Answer,
+		}}, true
 	case app.EventUsage:
 		p := ev.Payload.(app.UsagePayload)
 		return ServerMsg{Type: "usage", Payload: Usage{Input: p.Input, Output: p.Output}}, true

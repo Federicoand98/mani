@@ -159,6 +159,19 @@ The first one creates `<dir>/.mani/.gitignore`, so they stay out of git without 
 project's own ignore file. A reply in progress keeps running when the browser tab closes, and
 stopping `mani web` stops it and saves what was written.
 
+### Who answers in the chat
+
+A new conversation has the **assistant**, an agent included in mani. It reads and searches the
+folder on its own, asks before writing, deleting, running a command or going online, and
+[delegates](../../guides/delegation/#in-a-chat-every-agent-of-the-folder) to the agents of the
+folder. It uses the model picked in the chat. The button next to the model changes who answers: the
+assistant, an agent of the folder, or **Model only**, without tools, for the models that cannot use them.
+
+**Customize the assistant** writes its manifest to `agents/assistant.yaml` and opens it. While that
+file is valid it answers instead of the included assistant; delete it to go back.
+
+Start a message with `@` to send only that one to an agent of the folder.
+
 ### Creating an agent
 
 Choose a template under **Agents - New agent**, or import an existing YAML file. The workbench

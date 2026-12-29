@@ -68,8 +68,22 @@ function fakeOllama(): Promise<Server> {
 				// A model that uses tools: "read notes" reads notes.txt, "run" runs a
 				// command; after a tool result it reports it.
 				const lastMsg = msgs.at(-1)!;
+				// "delegate NAME: TASK" hands TASK to NAME, "write it" writes out.txt. A
+				// model called no-tools… refuses a request that carries tools, after 3 s if
+				// the message contains "slow".
+				if (String(request.model).startsWith('no-tools') && request.tools?.length) {
+					res.statusCode = 400;
+					const refusal = JSON.stringify({ error: `registry.ollama.ai/library/${request.model} does not support tools` });
+					setTimeout(() => res.end(refusal), said.includes('slow') ? 3000 : 0);
+					return;
+				}
+				const handOver = said.match(/^delegate ([^:]+): (.+)$/s);
 				const toolCall =
-					lastMsg.role === 'user' && said.includes('read notes')
+					lastMsg.role === 'user' && handOver
+						? { name: 'delegate', arguments: { agent: handOver[1], task: handOver[2] } }
+						: lastMsg.role === 'user' && said.includes('write it')
+							? { name: 'write', arguments: { path: 'out.txt', content: 'written' } }
+					: lastMsg.role === 'user' && said.includes('read notes')
 						? { name: 'read', arguments: { path: 'notes.txt' } }
 						: lastMsg.role === 'user' && said.includes('run it')
 							? { name: 'bash', arguments: { command: 'echo hello-from-bash' } }

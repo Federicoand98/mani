@@ -96,6 +96,10 @@ from your next message; a trial keeps the list it started with.
 - **The caller's own subagents come first.** One with the same name as an agent of the folder wins.
 - **Two files with the same `identity.name`:** the first in path order keeps the name, the others are
   offered by path, such as `agents/reviewer`.
+- **You can call one yourself.** Start a message with `@` and its name, and that agent answers that
+  message only. It sees the conversation and works under its own permissions: nobody delegated to it.
+- **Each delegation is a card in the chat**, with the agent, its task, the tools it used, those it was
+  denied, its tokens and its answer. It is still there when you open the conversation again.
 - **Only in a chat.** A run started by a trigger, by `mani run` or by `mani serve` calls only the
   agents its manifest cites. You are not there to answer, so nothing new appears by itself.
 
