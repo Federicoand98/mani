@@ -56,7 +56,7 @@ func TestBuiltinTools_ManifestKeyMatchesRuntimeName(t *testing.T) {
 	s := manifest.Default()
 	s.Identity.Provider = "ollama"
 
-	builtins := []string{"read", "edit", "write", "bash", "planning", "delegate"}
+	builtins := manifest.BuiltinTools()
 	for _, name := range builtins {
 		s.Capabilities.Tools = append(s.Capabilities.Tools, manifest.ToolRef{Name: name})
 	}

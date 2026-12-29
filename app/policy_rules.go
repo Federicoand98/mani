@@ -45,7 +45,8 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 		denyHook := func(ctx context.Context, p *core.PreToolUsePayload) error {
 			in := serializeInput(p.Input)
 			for _, d := range deny {
-				if d.tool == p.ToolName && d.re.MatchString(in) {
+				named := d.tool == p.ToolName || d.tool == oldDeleteName && p.ToolName == "delete"
+				if named && d.re.MatchString(in) {
 					rt.recordGovernance(ctx, "deny", p.ToolName, d.label)
 					return fmt.Errorf("guardrail: command blocked (%s)", d.label)
 				}

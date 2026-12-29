@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/Federicoand98/mani/config"
@@ -155,5 +157,61 @@ func TestManifestPolicy_DenyIsCountedAsBlocked(t *testing.T) {
 	}
 	if rec.Summary.Blocked != 1 {
 		t.Errorf("journal.Summary.Blocked = %d, want 1: a denied tool must be counted", rec.Summary.Blocked)
+	}
+}
+
+// The built-in delete was called delete_file at runtime: a policy that still says
+// so keeps holding, and never makes the tool freer than its own name does.
+func TestPolicy_DeleteHoldsUnderBothNames(t *testing.T) {
+	const allow, ask, deny = manifest.RiskPolicyAllow, manifest.RiskPolicyAsk, manifest.RiskPolicyDeny
+	type tools = map[string]manifest.RiskPolicy
+	for _, tc := range []struct {
+		name   string
+		policy manifest.PolicySpec
+		asks   bool
+		blocks bool
+	}{
+		{name: "delete: ask", policy: manifest.PolicySpec{Tools: tools{"delete": ask}}, asks: true},
+		{name: "delete: deny", policy: manifest.PolicySpec{Tools: tools{"delete": deny}}, blocks: true},
+		{name: "delete: allow over the default", policy: manifest.PolicySpec{Tools: tools{"delete": allow, "default": deny}}},
+		{name: "old name: ask", policy: manifest.PolicySpec{Tools: tools{"delete_file": ask}}, asks: true},
+		{name: "old name: deny", policy: manifest.PolicySpec{Tools: tools{"delete_file": deny}}, blocks: true},
+		{name: "both names: the strictest", policy: manifest.PolicySpec{Tools: tools{"delete": allow, "delete_file": deny}}, blocks: true},
+		{name: "old name: allow does not lift the default", policy: manifest.PolicySpec{Tools: tools{"delete_file": allow, "default": deny}}, blocks: true},
+		{name: "rule", policy: manifest.PolicySpec{Rules: []manifest.RuleSpec{{Tool: "delete", Pattern: "keep"}}}, blocks: true},
+		{name: "rule with the old name", policy: manifest.PolicySpec{Rules: []manifest.RuleSpec{{Tool: "delete_file", Pattern: "keep"}}}, blocks: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := t.TempDir()
+			file := filepath.Join(ws, "keep.txt")
+			if err := os.WriteFile(file, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			del, err := buildTool("delete", ToolDeps{Workspace: ws})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt := testRuntime(t, core.NewMock(
+				core.RespToolCall("1", del.Name(), map[string]any{"path": "keep.txt"}),
+				core.RespText("done"),
+			)).WithTool(del)
+			RegisterPolicyRules(rt, tc.policy)
+			registerToolsPolicy(rt, tc.policy.Tools)
+
+			asked := false
+			for ev := range rt.Execute(t.Context(), "delete it") {
+				if p, ok := ev.Payload.(PermissionRequestPayload); ok {
+					asked = true
+					p.Decide(Deny, "")
+				}
+			}
+			if asked != tc.asks {
+				t.Errorf("asked = %v, want %v", asked, tc.asks)
+			}
+			_, err = os.Stat(file)
+			if kept := err == nil; kept != (tc.asks || tc.blocks) {
+				t.Errorf("file kept = %v, want %v", kept, tc.asks || tc.blocks)
+			}
+		})
 	}
 }

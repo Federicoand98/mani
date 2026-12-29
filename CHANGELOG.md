@@ -319,6 +319,11 @@ library.
 
 ### Fixed
 
+- **`policy` holds for `delete`.** The tool called itself `delete_file` at runtime, so
+  `policy.tools.delete` and a rule with `tool: delete` did nothing: `delete: ask` deleted without
+  asking. It is now `delete` everywhere, requests and journals included. `delete_file` in a policy
+  still counts, but only to restrict: with `delete_file: allow` and a stricter `default`, write
+  `delete: allow`.
 - **`context.inject: false` leaves out only `AGENTS.md`.** It also dropped `identity.prompt` and the
   instruction about `output.schema`, so the model never saw them. An agent with that setting now
   receives its prompt, or the built-in one if it has none: check that it still does what you expect.

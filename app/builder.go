@@ -411,7 +411,24 @@ func denyHook(policy map[string]manifest.RiskPolicy, rt *Runtime) core.PreToolUs
 	}
 }
 
+// oldDeleteName is what the built-in delete was called at runtime, the only name
+// policy used to match: manifests may still say it.
+const oldDeleteName = "delete_file"
+
 func resolvePolicy(policy map[string]manifest.RiskPolicy, name string) manifest.RiskPolicy {
+	if name == "delete" {
+		// The old name may only restrict: an MCP server can have a delete_file too.
+		switch old := policy[oldDeleteName]; {
+		case old == manifest.RiskPolicyDeny:
+			return old
+		case old == manifest.RiskPolicyAsk && policyFor(policy, name) != manifest.RiskPolicyDeny:
+			return old
+		}
+	}
+	return policyFor(policy, name)
+}
+
+func policyFor(policy map[string]manifest.RiskPolicy, name string) manifest.RiskPolicy {
 	if p, ok := policy[name]; ok {
 		return p
 	}
