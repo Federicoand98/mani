@@ -24,6 +24,9 @@ library.
   not have. An agent already running in the chain cannot be called again, and the strictest
   `limits.subagent_depth` wins. For library users, `app.WithAgents` gives `app.Build` a source of
   agents to offer beyond those in the manifest.
+- **In a console chat, agents see each other.** An agent with `delegate` can call every valid agent of
+  the folder, not only those its manifest cites, and a file added, renamed or removed counts from the
+  next message. Triggered runs still see only the cited ones.
 - **Requests and journals say who acts.** When a subagent uses a tool, the permission request names it
   and the agent that delegated to it: in the console, in the `agent` and `caller` fields of
   `permission_request`, and in a parked approval. Its journal events carry the same two names, and

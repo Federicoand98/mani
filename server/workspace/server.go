@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+
+	"github.com/Federicoand98/mani/app"
 )
 
 type Options struct {
@@ -41,7 +43,9 @@ type Server struct {
 func New(opt Options) *Server {
 	s := &Server{opt: opt, auth: newSessions(opt.Token, opt.OnLogin), chats: newChats(opt.Dir)}
 	s.pickFolder = desktopFolderPicker().pick
-	s.chats.agent = s.acquireAgent
+	s.chats.agent = func(ctx context.Context, rel string) (*app.Runtime, func(), error) {
+		return s.acquireChatAgent(ctx, rel, "", "")
+	}
 	s.chats.assistant = s.acquireAssistant
 	s.daemons = newDaemonHost(s)
 	if opt.Assets != nil {

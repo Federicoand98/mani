@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -359,6 +360,64 @@ func TestDaemons_TriggerRunsAreNotConversations(t *testing.T) {
 	var list ConversationList
 	if code := e.api("GET", "/api/conversations", "", &list); code != 200 || len(list.Conversations) != 0 {
 		t.Errorf("a trigger run became a conversation: %d, %+v", code, list.Conversations)
+	}
+}
+
+// M8.5-4: with nobody watching, an agent is offered only those its manifest
+// lists, whether its chat or its daemon came first; in chat it sees them all.
+func TestDaemons_ATriggerRunIsOfferedOnlyTheListedAgents(t *testing.T) {
+	for _, tc := range []struct {
+		name, manifest string
+		chatFirst      bool
+		want           []string // by the trigger
+	}{
+		{"none listed, chat first", delegator("a"), true, nil},
+		{"one listed, daemon first", caller("a", "clerk.yaml"), false, []string{"clerk"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newAgentEnv(t) // agent.yaml is helper
+			write(t, e.dir, "clerk.yaml", reader("clerk", "."))
+			write(t, e.dir, "a.yaml", tc.manifest+"run: { triggers: [{ type: every, every: 1h, prompt: tick }] }\n")
+			ws := e.mustDial(e.createWithAgent("a.yaml").ID)
+			chat := func() {
+				t.Helper()
+				ws.replyTo("hello")
+				if got, want := e.offered(), []string{"clerk", "helper"}; !slices.Equal(got, want) {
+					t.Errorf("in chat: offered %q, want %q", got, want)
+				}
+			}
+			trigger := func() {
+				t.Helper()
+				e.ollama.set(func(f *fakeOllama) { f.last = nil })
+				st, _ := hostState(e, "a.yaml")
+				if err := st.Daemon.RunNow(st.Daemon.Triggers()[0].ID); err != nil {
+					t.Fatal(err)
+				}
+				eventually(t, "the run", func() bool {
+					q, err := st.Daemon.QueueStats()
+					var ran bool
+					e.ollama.set(func(f *fakeOllama) { ran = f.last != nil })
+					return err == nil && ran && q.Pending+q.Running == 0
+				})
+				if got := e.offered(); !slices.Equal(got, tc.want) {
+					t.Errorf("by its trigger: offered %q, want %q", got, tc.want)
+				}
+			}
+			if tc.chatFirst {
+				chat()
+			}
+			e.srv.daemons.scan()
+			eventually(t, "a active", activeWithNext(e, "a.yaml"))
+			trigger()
+			chat()
+			trigger()
+			// a cited agent that breaks stops only its own delegation: the chat
+			// goes on, and not on the Runtime of the daemon
+			write(t, e.dir, "clerk.yaml", reader("clerk", ".")+"limits: { max_duration: soon }\n")
+			if tc.want != nil {
+				chat()
+			}
+		})
 	}
 }
 

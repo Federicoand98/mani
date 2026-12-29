@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,20 +76,45 @@ type chatRequest struct {
 	} `json:"messages"`
 	Tools []struct {
 		Function struct {
-			Name string `json:"name"`
+			Name       string `json:"name"`
+			Parameters struct {
+				Properties map[string]struct {
+					Enum []string `json:"enum"`
+				} `json:"properties"`
+			} `json:"parameters"`
 		} `json:"function"`
 	} `json:"tools"`
 }
 
-// heard says what the model got in the last request.
-func (e *chatEnv) heard() (model, system string, tools []string) {
+func (e *chatEnv) lastRequest() (req chatRequest) {
 	e.t.Helper()
-	var req chatRequest
 	e.ollama.set(func(f *fakeOllama) {
 		if err := json.Unmarshal(f.last, &req); err != nil {
 			e.t.Fatal(err)
 		}
 	})
+	return req
+}
+
+// offered lists the agents delegate named in the last request, sorted; none
+// when delegate has no "agent".
+func (e *chatEnv) offered() []string {
+	e.t.Helper()
+	for _, d := range e.lastRequest().Tools {
+		if d.Function.Name == "delegate" {
+			names := d.Function.Parameters.Properties["agent"].Enum
+			slices.Sort(names)
+			return names
+		}
+	}
+	e.t.Error("the model did not get delegate")
+	return nil
+}
+
+// heard says what the model got in the last request.
+func (e *chatEnv) heard() (model, system string, tools []string) {
+	e.t.Helper()
+	req := e.lastRequest()
 	for _, m := range req.Messages {
 		if m.Role == "system" {
 			system += m.Content
@@ -403,6 +429,42 @@ func TestAgentRuntimeInvalidationKeepsActiveReferencesUntilRelease(t *testing.T)
 	}
 }
 
+// An agent with delegate has a Runtime for chats and one for its triggers: a
+// change of its file retires both, whoever asks first.
+func TestAgentRuntime_AChangedFileRetiresBothRuntimes(t *testing.T) {
+	for _, chatFirst := range []bool{true, false} {
+		for _, next := range []string{delegator("renamed"), reader("lead", ".")} { // the second loses delegate
+			e := newAgentEnv(t)
+			write(t, e.dir, "lead.yaml", delegator("lead"))
+			acquire := func(chat bool) {
+				t.Helper()
+				get := e.srv.acquireAgent
+				if chat {
+					get = func(ctx context.Context, rel string) (*app.Runtime, func(), error) {
+						return e.srv.acquireChatAgent(ctx, rel, "", "")
+					}
+				}
+				_, release, err := get(context.Background(), "lead.yaml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				release()
+			}
+			acquire(true)
+			acquire(false)
+			old := slices.Collect(maps.Values(e.srv.agents.m))
+			if len(old) != 2 {
+				t.Fatalf("%d Runtimes, want one for chats and one for triggers", len(old))
+			}
+			write(t, e.dir, "lead.yaml", next)
+			acquire(chatFirst)
+			if !old[0].stale || !old[1].stale || len(e.srv.agents.m) != 1 {
+				t.Errorf("chat first %v: an old Runtime is still kept: %+v", chatFirst, e.srv.agents.m)
+			}
+		}
+	}
+}
+
 func TestAgentChat_AMissingOrBrokenAgentIsExplained(t *testing.T) {
 	e := newAgentEnv(t)
 	c := e.createWithAgent("agent.yaml")
@@ -532,6 +594,17 @@ func caller(name, cites string) string {
 		"capabilities:\n  tools: [delegate]\n  subagents:\n    - agent: " + cites + "\n"
 }
 
+// delegator is an agent with delegate that lists nobody; reader reads the
+// notes.txt of its workspace.
+func delegator(name string) string {
+	return "identity: { name: " + name + ", description: d, provider: ollama, model: m }\ncapabilities: { tools: [delegate] }\n"
+}
+
+func reader(name, workspace string) string {
+	return "identity: { name: " + name + ", description: d, provider: ollama, model: m }\n" +
+		"capabilities: { tools: [read], workspace: " + workspace + " }\n"
+}
+
 // replyTo sends one message and returns the text of the reply.
 func (s *socket) replyTo(input string) string {
 	s.t.Helper()
@@ -568,6 +641,109 @@ func TestAgentChat_ACalledAgentWorksInTheFolder(t *testing.T) {
 				t.Errorf("reply = %q, want helper to read %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// M8.5-4: in chat every agent with delegate is offered the valid agents of the
+// folder but itself, and calls them by name. Of two with one identity.name the
+// first by path keeps it, the other goes by its path.
+func TestAgentChat_DelegateOffersTheAgentsOfTheFolder(t *testing.T) {
+	e := newAgentEnv(t) // agent.yaml is helper
+	for _, dir := range []string{"docs", "other"} {
+		write(t, e.dir, dir+"/notes.txt", "the notes of "+dir+"\n")
+	}
+	write(t, e.dir, "agents/reader.yaml", reader("clerk", "docs"))
+	write(t, e.dir, "agents/reviewer.yaml", reader("clerk", "other"))
+	write(t, e.dir, "clerk.yaml", reader("clerk", ".")) // its path is taken as well
+	write(t, e.dir, "lead.yaml", delegator("lead"))
+	write(t, e.dir, "broken.yaml", delegator("broken")+"limits: { max_duration: soon }\n")
+
+	conversation := func(c Conversation) string { return "/api/conversations/" + c.ID + "/ws" }
+	trial := func(path string) string {
+		var d Draft
+		if code := e.api("POST", "/api/drafts", `{"text":`+quote(delegator("trial"))+`,"path":`+quote(path)+`}`, &d); code != 201 {
+			t.Fatalf("create the trial: %d", code)
+		}
+		return "/api/drafts/" + d.ID + "/ws"
+	}
+	all := []string{"agents/reviewer", "clerk", "clerk.yaml", "helper", "lead"}
+	for _, tc := range []struct {
+		name, socket string
+		want         []string
+	}{
+		{"assistant", conversation(e.createAssistant()), all},
+		{"agent", conversation(e.createWithAgent("lead.yaml")), all[:4]},
+		{"trial", trial(""), all},
+		{"trial of a saved file", trial("lead.yaml"), all[:4]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, err := e.dialPath(tc.socket, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := map[string]string{
+				"delegate clerk: read it":           "the notes of docs",
+				"delegate agents/reviewer: read it": "the notes of other",
+				"delegate clerk.yaml: read it":      "the secret plan",
+			}
+			if slices.Contains(tc.want, "lead") { // a called agent sees them too
+				calls["delegate lead: delegate clerk: read it"] = "the notes of docs"
+			}
+			for input, want := range calls {
+				if got := ws.replyTo(input); !strings.Contains(got, want) {
+					t.Errorf("%q: reply %q, want %q", input, got, want)
+				}
+			}
+			if got := e.offered(); !slices.Equal(got, tc.want) {
+				t.Errorf("offered %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// M8.5-4: a change in the folder counts from the next message of an open
+// conversation; without one the Runtime stays.
+func TestAgentChat_TheAgentsOfferedFollowTheFolder(t *testing.T) {
+	e := newAgentEnv(t)
+	write(t, e.dir, "lead.yaml", strings.Replace(delegator("lead"), "model: m", "model: m, prompt: !include about.txt", 1))
+	write(t, e.dir, "about.txt", "leads")
+	var builds atomic.Int32
+	build := buildAgent
+	t.Cleanup(func() { buildAgent = build })
+	buildAgent = func(ctx context.Context, spec manifest.Spec, opts ...app.BuildOption) (*app.Runtime, error) {
+		builds.Add(1)
+		return build(ctx, spec, opts...)
+	}
+	ws := e.mustDial(e.createWithAgent("lead.yaml").ID)
+	for _, step := range []struct {
+		name   string
+		change func()
+		want   []string
+	}{
+		{"start", func() {}, []string{"helper"}},
+		{"added", func() { write(t, e.dir, "late.yaml", reader("late", ".")) }, []string{"helper", "late"}},
+		{"renamed", func() { write(t, e.dir, "late.yaml", reader("later", ".")) }, []string{"helper", "later"}},
+		{"removed", func() {
+			if err := os.Remove(filepath.Join(e.dir, "late.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"helper"}},
+		{"its own manifest no longer loads", func() { // the file is the same: the chat goes on
+			if err := os.Remove(filepath.Join(e.dir, "about.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"helper"}},
+	} {
+		step.change()
+		ws.replyTo("hello")
+		if got := e.offered(); !slices.Equal(got, step.want) {
+			t.Errorf("%s: offered %q, want %q", step.name, got, step.want)
+		}
+		before := builds.Load()
+		ws.replyTo("hello")
+		if n := builds.Load() - before; n != 0 {
+			t.Errorf("%s: %d builds with no change in the folder", step.name, n)
+		}
 	}
 }
 

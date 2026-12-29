@@ -54,7 +54,7 @@ type chats struct {
 
 	// newRuntime builds the model-only runtime for a reply; tests swap it.
 	newRuntime func(cfg config.Config, store session.Store, keep int) (*app.Runtime, error)
-	// agent hands out the shared Runtime of a manifest (Server.acquireAgent).
+	// agent hands out the shared Runtime of a manifest (Server.acquireChatAgent).
 	agent func(ctx context.Context, rel string) (*app.Runtime, func(), error)
 	// assistant hands out the Runtime of the assistant on a model (Server.acquireAssistant).
 	assistant func(ctx context.Context, st session.Store, provider, model string) (*app.Runtime, func(), error)

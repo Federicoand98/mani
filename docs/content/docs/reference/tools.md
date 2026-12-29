@@ -174,7 +174,8 @@ capabilities:
 
 A subagent that lists `tools` has only those, so a read-only researcher stays read-only even when the
 parent can write; without `tools` it has all of the parent's except `delegate`. It runs under the parent's policy; a cited agent adds its own, and the strictest
-permission applies. `limits.subagent_depth` (default 5) caps nesting. See the
+permission applies. In a `mani web` chat, `agent` also offers the other agents of the folder.
+`limits.subagent_depth` (default 5) caps nesting. See the
 [delegation guide](../../guides/delegation/).
 
 ## Adding your own

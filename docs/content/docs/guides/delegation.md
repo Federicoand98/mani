@@ -84,6 +84,21 @@ once. As always, `ask` stops only a tool with a risk level other than `none`.
   does not have needs a request.
 {{< /callout >}}
 
+## In a chat, every agent of the folder
+
+In a `mani web` chat, trials included, an agent with `delegate` can also call the agents its
+manifest does not cite: every valid manifest of the folder. A file you add, rename or fix counts
+from your next message; a trial keeps the list it started with.
+
+- **They are not authorized in advance.** A tool with a risk level other than `none` that the caller
+  does not have needs a request, even when the called agent's policy says `allow`. A `deny` still
+  denies. Cite the agent to authorize it.
+- **The caller's own subagents come first.** One with the same name as an agent of the folder wins.
+- **Two files with the same `identity.name`:** the first in path order keeps the name, the others are
+  offered by path, such as `agents/reviewer`.
+- **Only in a chat.** A run started by a trigger, by `mani run` or by `mani serve` calls only the
+  agents its manifest cites. You are not there to answer, so nothing new appears by itself.
+
 ## Limits, workspace and depth
 
 - **Limits count for both.** The tokens and tool calls of `reviewer` count against its own limits

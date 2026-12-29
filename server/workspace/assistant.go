@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/manifest"
@@ -49,7 +48,7 @@ func (s *Server) acquireAssistant(ctx context.Context, st session.Store, provide
 		} else {
 			provider, model = "", "" // unused: every conversation shares one Runtime
 		}
-		return s.acquireAgentOn(ctx, assistantFile, provider, model)
+		return s.acquireChatAgent(ctx, assistantFile, provider, model)
 	}
 
 	if msg := checkModel(provider, model); msg != "" {
@@ -60,12 +59,12 @@ func (s *Server) acquireAssistant(ctx context.Context, st session.Store, provide
 		return nil, nil, err
 	}
 	spec.Identity.Provider, spec.Identity.Model = provider, model
-	folder, err := s.describeFolder()
+	agents, err := s.folderAgents()
 	if err != nil {
 		return nil, nil, err
 	}
-	spec.Identity.Prompt += folder
-	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s}))
+	spec.Identity.Prompt += s.describeFolder(agents)
+	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s, agents}))
 	if err != nil {
 		return nil, nil, fmt.Errorf("the assistant cannot start: %w", err)
 	}
@@ -89,27 +88,17 @@ func (s *Server) assistantReplacement() (manifest.Spec, bool) {
 }
 
 // describeFolder is the part of the assistant's prompt that changes: the working
-// folder and its valid agents, one per line.
-// ponytail: it walks the folder at every message, as the Agents list does; cache
-// the list if large folders make replies start late.
-func (s *Server) describeFolder() (string, error) {
+// folder and the agents delegate offers, one per line.
+func (s *Server) describeFolder(agents []app.AgentRef) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\nWorking folder: %s\n", s.opt.Dir)
-	var agents []string
-	err := s.eachManifest(func(rel, abs string, data []byte, mod time.Time) {
-		if a := summarize(rel, data, abs, mod); a.Status == "ok" && rel != assistantFile {
-			agents = append(agents, strings.TrimSuffix(fmt.Sprintf("- %s: %s", oneLine(a.Name), oneLine(a.Description)), ": "))
-		}
-	})
-	if err != nil {
-		return "", err
-	}
 	if len(agents) == 0 {
 		b.WriteString("This folder has no other agents yet.\n")
-	} else {
-		b.WriteString("Agents of this folder:\n" + strings.Join(agents, "\n") + "\n")
+		return b.String()
 	}
-	return b.String(), nil
+	b.WriteString("Agents of this folder:\n")
+	for _, a := range agents {
+		b.WriteString(strings.TrimSuffix(fmt.Sprintf("- %s: %s", a.Name, a.Description), ": ") + "\n")
+	}
+	return b.String()
 }
-
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

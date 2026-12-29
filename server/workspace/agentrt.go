@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/manifest"
@@ -21,9 +25,11 @@ var buildAgent = app.Build
 // first message, shared by every conversation with that agent, and replaced
 // when the file or saved provider/runtime settings change. A replaced Runtime
 // is closed (with its MCP servers) only once no reply is using it.
+// An agent with delegate has a second one for chats, which offers the agents of
+// the folder: its triggers must not see them (M8.5-4).
 type agentRuntimes struct {
 	mu sync.Mutex
-	m  map[string]*agentRT
+	m  map[string]*agentRT // by manifest path, plus inChat for the second one
 	// failed keeps the last build error of each manifest, by file version:
 	// the Agents list shows it until that file changes or builds. Its own
 	// lock: mu is held during a build, which can hang on an MCP server.
@@ -68,22 +74,31 @@ func (a *agentRuntimes) setFailed(rel string, f *startFailure) {
 }
 
 type agentRT struct {
-	rt      *app.Runtime
-	version string
-	refs    int
-	stale   bool
+	rt    *app.Runtime
+	file  string // version of the manifest
+	built string // the rest it was built from: model and offered agents
+	refs  int
+	stale bool
 }
 
-// acquire returns the Runtime of the agent at rel and a release func to call
-// when the reply ends. ctx bounds the MCP connections, so it is the server's.
+// inChat ends the key of a Runtime that offers the agents of the folder.
+const inChat = "\x00chat"
+
+// acquireAgent returns the Runtime of the agent at rel for an unattended run and
+// a release func to call when it ends: delegate offers only the agents of the
+// manifest. ctx bounds the MCP connections, so it is the server's.
 func (s *Server) acquireAgent(ctx context.Context, rel string) (*app.Runtime, func(), error) {
-	return s.acquireAgentOn(ctx, rel, "", "")
+	return s.acquireRuntime(ctx, rel, "", "", false)
 }
 
-// acquireAgentOn is acquireAgent with the model for a manifest that names
-// neither a provider nor a model. Another model is another version: the Runtime
-// is built again.
-func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string) (*app.Runtime, func(), error) {
+// acquireChatAgent is acquireAgent for a reply in a chat: delegate also offers
+// the agents of the folder. provider and model are for a manifest that names
+// neither. Another model, or another list of agents, builds the Runtime again.
+func (s *Server) acquireChatAgent(ctx context.Context, rel, provider, model string) (*app.Runtime, func(), error) {
+	return s.acquireRuntime(ctx, rel, provider, model, true)
+}
+
+func (s *Server) acquireRuntime(ctx context.Context, rel, provider, model string, chat bool) (*app.Runtime, func(), error) {
 	abs, err := s.resolve(rel, true)
 	if err != nil {
 		return nil, nil, err
@@ -95,7 +110,16 @@ func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string
 		return nil, nil, err
 	}
 	v := version(data)
-	built := v + "\x00" + provider + "\x00" + model
+	spec, problems := manifest.CheckFile(data, abs)
+	key, built := rel, provider+"\x00"+model
+	var offered []app.AgentRef
+	if chat && delegates(spec) {
+		if offered, err = s.folderAgents(); err != nil {
+			return nil, nil, err
+		}
+		key += inChat
+		built += fmt.Sprintf("\x00%q", offered)
+	}
 
 	a := &s.agents
 	a.mu.Lock()
@@ -103,19 +127,28 @@ func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string
 	if a.m == nil {
 		a.m = map[string]*agentRT{}
 	}
-	if e := a.m[rel]; e != nil {
-		if e.version == built {
-			e.refs++
-			return e.rt, a.releaser(e), nil
+	// With an !include or a ${VAR} gone the Spec is empty and says nothing of delegate.
+	if e := a.m[rel+inChat]; chat && len(problems) > 0 && e != nil && e.file == v {
+		key = rel + inChat
+	}
+	for _, k := range []string{rel, rel + inChat} {
+		e := a.m[k]
+		// Problems in a file that built before come from outside it, such as an
+		// agent it cites: the Runtime stays.
+		if e == nil || e.file == v && (k != key || e.built == built || len(problems) > 0) {
+			continue
 		}
 		e.stale = true
 		if e.refs == 0 {
 			e.rt.Close()
 		}
-		delete(a.m, rel)
+		delete(a.m, k)
+	}
+	if e := a.m[key]; e != nil {
+		e.refs++
+		return e.rt, a.releaser(e), nil
 	}
 
-	spec, problems := manifest.CheckFile(data, abs)
 	if len(problems) > 0 {
 		return nil, nil, fmt.Errorf("the agent %s has %d problem(s), first: %s; fix it in the editor", rel, len(problems), problems[0].Message)
 	}
@@ -124,7 +157,7 @@ func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string
 	}
 	s.anchor(&spec)
 	spec.File = rel // the runs of this agent say which file it was
-	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s}))
+	rt, err := buildAgent(ctx, spec, app.WithAgents(calledAgents{s, offered}))
 	if err != nil {
 		err = fmt.Errorf("the agent %s cannot start: %w", rel, err)
 		if ctx.Err() == nil { // not a console or daemon shutting down
@@ -137,8 +170,8 @@ func (s *Server) acquireAgentOn(ctx context.Context, rel, provider, model string
 	if st, err := s.chats.sessions(); err == nil {
 		rt.WithSessionStore(conversationsOnly{st})
 	}
-	e := &agentRT{rt: rt, version: built, refs: 1}
-	a.m[rel] = e
+	e := &agentRT{rt: rt, file: v, built: built, refs: 1}
+	a.m[key] = e
 	return rt, a.releaser(e), nil
 }
 
@@ -175,12 +208,12 @@ func (a *agentRuntimes) invalidate() {
 	a.fmu.Lock()
 	clear(a.failed)
 	a.fmu.Unlock()
-	for rel, e := range a.m {
+	for k, e := range a.m {
 		e.stale = true
 		if e.refs == 0 {
 			e.rt.Close()
 		}
-		delete(a.m, rel)
+		delete(a.m, k)
 	}
 }
 
@@ -194,10 +227,14 @@ func (a *agentRuntimes) close() {
 }
 
 // calledAgents loads the agents another one delegates to, ready to run in the
-// working folder like the ones opened directly.
-type calledAgents struct{ s *Server }
+// working folder like the ones opened directly. The agents it calls are offered
+// the same list: the folder's in a chat, nil in an unattended run (M8.5-4).
+type calledAgents struct {
+	s       *Server
+	offered []app.AgentRef
+}
 
-func (calledAgents) Agents() []app.AgentRef { return nil }
+func (c calledAgents) Agents() []app.AgentRef { return c.offered }
 
 func (c calledAgents) Load(file string) (manifest.Spec, error) {
 	spec, err := manifest.Load(file)
@@ -207,6 +244,47 @@ func (c calledAgents) Load(file string) (manifest.Spec, error) {
 	c.s.anchor(&spec)
 	return spec, nil
 }
+
+// delegates reports whether the agent can call others.
+func delegates(spec manifest.Spec) bool {
+	return slices.ContainsFunc(spec.Capabilities.Tools, func(t manifest.ToolRef) bool {
+		return t.Name == "delegate" && !t.IsSubprocess()
+	})
+}
+
+// folderAgents are the valid agents of the folder, in path order, each under a
+// name of its own: when identity.name is taken, the path tells them apart.
+// ponytail: it walks the folder at every message of an agent that delegates, as
+// the Agents list does; cache it if large folders make replies start late.
+func (s *Server) folderAgents() ([]app.AgentRef, error) {
+	type found struct {
+		AgentSummary
+		abs string
+	}
+	var valid []found
+	err := s.eachManifest(func(rel, abs string, data []byte, mod time.Time) {
+		if a := summarize(rel, data, abs, mod); a.Status == "ok" {
+			valid = append(valid, found{a, abs})
+		}
+	})
+	// The order of the Agents list, which is not the one of the walk.
+	slices.SortFunc(valid, func(a, b found) int { return strings.Compare(a.Path, b.Path) })
+
+	var out []app.AgentRef
+	taken := map[string]bool{}
+	for _, a := range valid {
+		for _, name := range []string{oneLine(a.Name), strings.TrimSuffix(a.Path, path.Ext(a.Path)), a.Path} {
+			if !taken[name] {
+				taken[name] = true
+				out = append(out, app.AgentRef{Name: name, Description: oneLine(a.Description), File: a.abs})
+				break
+			}
+		}
+	}
+	return out, err
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // anchor makes the relative paths of a manifest count from the working folder,
 // as if mani run had been started there (decision M3-7).
