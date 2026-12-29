@@ -41,6 +41,8 @@ test('a conversation with an agent is one row of Runs, and each message opens as
 	await signInWithOllama(page, mani);
 	await page.goto(mani.url + '/chat?agent=agents%2Fhelper.yaml');
 	const send = async (text: string) => {
+		// Enter does nothing until the turn before is over.
+		await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 		await page.getByLabel('Write a message…').fill(text);
 		await page.keyboard.press('Enter');
 	};

@@ -6,13 +6,14 @@ import { expect, test } from './fixtures.ts';
 // browser, and gives /api/health the version under test (M8-21). This relies on
 // the build emitting the ?raw text as a template literal with real newlines: if
 // it ever becomes a quoted string, the replace stops matching and every test fails.
+// The newline may be CRLF: that is how git checks the file out on Windows.
 const RELEASES = '## 9.9.9\n\n- Notes of nine nine nine.\n\n## 9.9.8\n\n- Notes of nine nine eight.\n\n## 9.9.7\n\n- Notes of nine nine seven.\n\n';
 
 async function release(page: Page, version: () => string) {
 	await page.route('**/_app/immutable/**/*.js', async (route) => {
 		const res = await route.fetch();
 		const body = await res.text();
-		await route.fulfill({ response: res, body: body.replace('## Unreleased\n', RELEASES + '## Unreleased\n') });
+		await route.fulfill({ response: res, body: body.replace(/## Unreleased(\r|\\r)?\n/, (heading) => RELEASES + heading) });
 	});
 	await page.route('**/api/health', async (route) => {
 		const res = await route.fetch();

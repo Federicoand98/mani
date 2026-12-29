@@ -198,8 +198,21 @@ A child `core.Agent` spawned by the `delegate` tool for a sub-task: fresh memory
 tools (including `delegate`), inherited permission gate, silent output (nil Emitter). It returns
 only its final answer to the parent (a `tool_result`) → it isolates the context. The nesting
 depth travels in the `context` and is bounded by a depth cap. Not a new type: composition of the
-existing `core.Agent`, orchestrated in `app`.
+existing `core.Agent`, orchestrated in `app`. A subagent can also be another manifest: it then
+keeps its own prompt, model, tools and workspace, and the strictest permission of the whole chain
+applies, so delegating never gets around a `deny`.
 _Avoid_: Worker, Child agent ("child" is fine in code), Actor.
+
+**Assistant**:
+The agent that answers in the console when no other is picked. An ordinary manifest shipped in the
+binary: it reads on its own, asks before anything riskier, and delegates to the agents of the
+folder. `agents/assistant.yaml` replaces it. Distinct from "Model only", which has no tools.
+_Avoid_: Default agent, Copilot, Orchestrator.
+
+**Home**:
+The folder `mani web` opens when no `--dir` is given: `~/mani`, with the manifests in `agents/`.
+Distinct from the user's home directory and from an agent's `workspace`.
+_Avoid_: Library, Vault, Global workspace.
 
 **Plan**:
 The todo list of the current task: a sequence of `PlanStep` (`description` + `status`:

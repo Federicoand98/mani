@@ -295,6 +295,9 @@ library.
 
 ### Fixed
 
+- On Windows, reading, saving or deleting `config.json`, `auth.json` or a session failed when another
+  request was using the same file. It now retries for about half a second.
+
 - `journal.Multi.Get` read only the first journal: a run of an earlier process, on disk only, was
   not found, so an approval expired at restart left its run `running`. It now tries each journal
   in order.

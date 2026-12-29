@@ -39,6 +39,8 @@ test('an agent reads a file of the folder, and the call stays after a reload', a
 	await expect(call.getByText('Done')).toBeVisible();
 	const meter = page.getByTestId('context-meter').locator('summary');
 	await expect(meter).toContainText(/~[\d,]+ \/ 4,096/);
+	// The conversation is on disk once the turn is over.
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 	const before = await meter.textContent();
 	const id = new URL(page.url()).searchParams.get('c')!;
 	const stored = JSON.parse(readFileSync(join(mani.home, '.mani/sessions', id + '.json'), 'utf8'));
@@ -61,6 +63,8 @@ test('a tool on "Ask" waits in the conversation: once, for the conversation, den
 	await page.goto(mani.url + '/chat?agent=agents%2Fhelper.yaml');
 
 	const send = async (text: string) => {
+		// The reply's text shows before its turn is over, and Enter does nothing until then.
+		await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 		await page.getByLabel('Write a message…').fill(text);
 		await page.keyboard.press('Enter');
 	};
@@ -98,6 +102,7 @@ test('switch from the model to an agent and back, with a line that says so', asy
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 
 	await page.getByRole('button', { name: 'Agent', exact: true }).click();
 	await page.getByRole('menuitem', { name: /helper/ }).click();
@@ -119,6 +124,7 @@ test('opening a tool card does not squash the cards next to it', async ({ page, 
 		await page.getByLabel('Write a message…').fill('please read notes');
 		await page.keyboard.press('Enter');
 		await expect(page.getByText('The tool said: buy more coffee')).toHaveCount(n);
+		await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
 	}
 	const cards = page.locator('details.tool');
 	await expect(cards).toHaveCount(2);

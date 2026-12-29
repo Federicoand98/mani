@@ -89,6 +89,7 @@ test('/model switches the model, /help lists the commands', async ({ page, mani 
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
+	await expect(page.getByText(/12 in - 4 out/)).toBeVisible(); // the turn is over: Enter works again
 
 	await page.getByLabel('Write a message…').fill('/model qwen3.5:9b');
 	await page.keyboard.press('Enter');
@@ -98,6 +99,91 @@ test('/model switches the model, /help lists the commands', async ({ page, mani 
 	await page.getByLabel('Write a message…').fill('/help');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText(/\/clear\s+start a new conversation/)).toBeVisible();
+});
+
+// When a turn ends the page loads the saved conversation: until then the turn is
+// not over, or its end would wipe a message sent meanwhile from the page.
+test('a message written while a reply is being saved is not lost', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	await page.route(/\/api\/conversations\/[0-9a-f]+$/, async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.goto(mani.url + '/chat');
+	const box = page.getByLabel('Write a message…');
+	const reload = page.waitForRequest(/\/api\/conversations\/[0-9a-f]+$/);
+	await box.fill('hello');
+	await page.keyboard.press('Enter');
+	await reload;
+
+	await box.fill('show me code');
+	await page.keyboard.press('Enter');
+	await expect(box).toHaveValue('show me code');
+	await expect(page.getByText('Hello there, friend')).toBeVisible();
+
+	release();
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('pre code', { hasText: 'console.log(1)' })).toBeVisible();
+	await expect(page.getByText('Hello there, friend')).toBeVisible();
+});
+
+test('a message sent while the model limits load waits for them, once', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	let release = () => {};
+	const held = new Promise<void>((ok) => (release = ok));
+	await page.route('**/api/providers/*/model-limits', async (route) => {
+		await held;
+		await route.continue();
+	});
+	await page.goto(mani.url + '/chat');
+	await expect(page.getByTestId('context-meter')).toContainText('Checking');
+	await page.getByLabel('Write a message…').fill('hello');
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog')).toBeHidden();
+
+	release();
+	await expect(page.getByText(/12 in - 4 out/)).toBeVisible();
+	await expect(page.getByRole('dialog')).toBeHidden();
+	expect(readdirSync(join(mani.home, '.mani/sessions')).length).toBe(1);
+});
+
+test('while the limits load, a rewritten message or a page left behind sends nothing', async ({ page, mani }) => {
+	await signInWithOllama(page, mani);
+	let release = () => {};
+	let held = new Promise<void>((ok) => (release = ok));
+	await page.route('**/api/providers/*/model-limits', async (route) => {
+		await held;
+		await route.continue();
+	});
+	const sessions = () => (existsSync(join(mani.home, '.mani/sessions')) ? readdirSync(join(mani.home, '.mani/sessions')).length : 0);
+	const box = page.getByLabel('Write a message…');
+
+	await page.goto(mani.url + '/chat');
+	await box.fill('hello');
+	await page.keyboard.press('Enter');
+	await box.fill('hello, wait');
+	release();
+	await expect(page.getByTestId('context-meter')).toContainText('Limits known');
+	await expect(box).toHaveValue('hello, wait');
+	expect(sessions()).toBe(0);
+
+	held = new Promise<void>((ok) => (release = ok));
+	await page.reload();
+	await box.fill('hello');
+	await page.keyboard.press('Enter');
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Providers' }).click();
+	await expect(page).toHaveURL(mani.url + '/providers');
+	const limits = page.waitForResponse('**/api/providers/*/model-limits');
+	release();
+	await limits;
+	// The page still answers, and nothing pulled it back to the chat.
+	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Settings' }).click();
+	await expect(page).toHaveURL(mani.url + '/settings');
+	expect(sessions()).toBe(0);
 });
 
 test('an attached image reaches the model', async ({ page, mani }) => {
@@ -131,6 +217,8 @@ test('a command note stays above the messages sent after it', async ({ page, man
 	await page.getByLabel('Write a message…').fill('hello');
 	await page.keyboard.press('Enter');
 	await expect(page.getByText('Hello there, friend')).toBeVisible();
+	// When the turn ends the saved reply replaces the streamed one, with its token count.
+	await expect(page.getByText(/12 in - 4 out/)).toBeVisible();
 
 	const order = await page.getByRole('log').evaluate((log) => {
 		const help = [...log.querySelectorAll('pre')].find((p) => p.textContent?.includes('/clear'))!;

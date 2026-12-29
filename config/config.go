@@ -15,6 +15,7 @@ import (
 	"strconv"
 
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/internal/sharedfile"
 )
 
 type ProviderConfig struct {
@@ -134,7 +135,7 @@ func loadFile(create bool) (Config, error) {
 	cfg := defaults()
 	path := ConfigPath()
 
-	data, err := os.ReadFile(path)
+	data, err := sharedfile.Read(path)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(data, &cfg); err != nil {
@@ -235,5 +236,5 @@ func Save(c Config) error {
 		return fmt.Errorf("config: write: %w", err)
 	}
 
-	return os.Rename(tmp, path)
+	return sharedfile.Replace(tmp, path)
 }

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/Federicoand98/mani/internal/sharedfile"
 )
 
 type CredentialType string
@@ -50,7 +52,7 @@ func AuthPath() string {
 
 func LoadAuth() (Auth, error) {
 	a := Auth{Providers: map[string]Credential{}}
-	data, err := os.ReadFile(AuthPath())
+	data, err := sharedfile.Read(AuthPath())
 
 	switch {
 	case err == nil:
@@ -87,7 +89,7 @@ func SaveAuth(a Auth) error {
 		return fmt.Errorf("auth: write: %w", err)
 	}
 
-	return os.Rename(tmp, path)
+	return sharedfile.Replace(tmp, path)
 }
 
 var authMu sync.Mutex

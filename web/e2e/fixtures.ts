@@ -284,6 +284,7 @@ export const test = base.extend<{ mani: Mani }>({
 			// DOCS_TOKEN out: the environment wins over Secrets, and the MCP tests set it as a Secret.
 			env: { ...process.env, DOCS_TOKEN: undefined, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
 		});
+		const exited = new Promise((ok) => proc.once('exit', ok));
 		const link = await new Promise<string>((ok, fail) => {
 			let out = '';
 			proc.stderr.on('data', (d) => {
@@ -303,6 +304,7 @@ export const test = base.extend<{ mani: Mani }>({
 			home
 		});
 		proc.kill();
+		await exited; // Windows refuses to remove the folder of a running process
 		ollama.close();
 		mcp.close();
 		oauth.close();

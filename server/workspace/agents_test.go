@@ -1,9 +1,12 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -140,11 +143,7 @@ func TestAgents_CheckReportsLines(t *testing.T) {
 func TestResolve_StaysInsideTheWorkingDirectory(t *testing.T) {
 	f := newFixture(t)
 	s := New(Options{Dir: f.dir})
-	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(f.dir, "escape")); err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"../x.yaml", "a/../../x.yaml", "/etc/x.yaml", "x.txt", ".mani/x.yaml", "escape/x.yaml", ""} {
+	for _, bad := range []string{"../x.yaml", "a/../../x.yaml", "/etc/x.yaml", "x.txt", ".mani/x.yaml", ""} {
 		if _, err := s.resolve(bad, true); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -154,6 +153,19 @@ func TestResolve_StaysInsideTheWorkingDirectory(t *testing.T) {
 			t.Errorf("%q refused: %v", good, err)
 		}
 	}
+	t.Run("symlink", func(t *testing.T) {
+		err := os.Symlink(t.TempDir(), filepath.Join(f.dir, "escape"))
+		// ERROR_PRIVILEGE_NOT_HELD: Windows without Developer Mode or admin rights.
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
+			t.Skip("this Windows account cannot create symlinks")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.resolve("escape/x.yaml", true); err == nil {
+			t.Error("escape/x.yaml accepted")
+		}
+	})
 }
 
 func TestFolders(t *testing.T) {

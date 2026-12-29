@@ -38,6 +38,9 @@
 	let endpointLimits = $state<Record<string, ModelLimits>>({});
 	let limitsErrors = $state<Record<string, string>>({});
 	let limitsLoading = $state<Record<string, boolean>>({});
+	const limitsReady: Record<string, Promise<void>> = {}; // settles when limitsLoading ends
+	let visit = 0; // grows when another conversation opens or the page goes away
+	let waitingLimits = -1; // the visit whose message is waiting for the limits
 	let limitsOpen = $state(false);
 	let images = $state<Attachment[]>([]);
 	let attachError = $state('');
@@ -77,7 +80,7 @@
 		if (!target || key in endpointLimits) return;
 		endpointLimits[key] = {};
 		limitsLoading[key] = true;
-		api.modelLimits(target.provider, target.model).then(
+		limitsReady[key] = api.modelLimits(target.provider, target.model).then(
 			(limits) => { endpointLimits[key] = limits; },
 			(e) => { limitsErrors[key] = (e as Error).message; }
 		).finally(() => { limitsLoading[key] = false; });
@@ -125,6 +128,7 @@
 	});
 
 	async function open(want: string | null) {
+		visit++;
 		socket?.close();
 		socket = null;
 		socketId = want ?? '';
@@ -161,17 +165,27 @@
 		const summarized = contextSummarized(context, msg);
 		context = reduceContext(context, msg);
 		if (summarized) note(m.context.summarized);
-		turn = reduce(turn, msg, Date.now());
-		if (msg.type === 'token' || msg.type === 'thinking') return scrollDown();
-		if (msg.type !== 'done' && msg.type !== 'cancelled' && msg.type !== 'error') return;
+		const next = reduce(turn, msg, Date.now());
+		if (msg.type !== 'done' && msg.type !== 'cancelled' && msg.type !== 'error') {
+			turn = next;
+			if (msg.type === 'token' || msg.type === 'thinking') scrollDown();
+			return;
+		}
 
-		const secs = ((Date.now() - turn.startedAt) / 1000).toFixed(1) + ' s';
-		const finished = { ...turn };
+		// The turn is over once the saved conversation is on screen: a message sent
+		// before that would be wiped by the lines below.
+		turn = { ...next, status: turn.status };
+		const secs = ((Date.now() - next.startedAt) / 1000).toFixed(1) + ' s';
+		const finished = next;
 		if (current) {
+			const at = visit;
 			try {
-				current = await api.conversation(current.id);
+				const saved = await api.conversation(current.id);
+				if (visit !== at) return void loadList(); // another conversation was opened meanwhile
+				current = saved;
 				context = current.context ?? context;
 			} catch {
+				if (visit !== at) return;
 				// keep what is on screen
 			}
 		}
@@ -203,6 +217,17 @@
 			return;
 		}
 		if (!agent && !selected) return;
+		if (!agent && !knownLimits && checkingLimits) {
+			if (waitingLimits === visit) return;
+			const at = visit;
+			const before = [images, selected];
+			waitingLimits = at;
+			await tick(); // the effect that asks for the limits has run
+			await limitsReady[limitsKey];
+			if (waitingLimits === at) waitingLimits = -1;
+			// Only the message Enter was pressed on, where it was pressed.
+			if (visit !== at || answering || busy || agent || input.trim() !== text || images !== before[0] || selected !== before[1]) return;
+		}
 		if (!agent && !knownLimits) {
 			if (limitsErrors[limitsKey]) toast(limitsErrors[limitsKey]);
 			limitsOpen = true;
@@ -465,7 +490,10 @@
 	const firstItemOf = $derived(new Map(items.map((it, k) => [it.i, k] as const).reverse()));
 	const lastAssistant = $derived(items.findLastIndex((x) => x.kind === 'msg' && x.role === 'assistant'));
 
-	onDestroy(() => socket?.close());
+	onDestroy(() => {
+		visit++;
+		socket?.close();
+	});
 
 	function relative(iso: string) {
 		const d = new Date(iso);
