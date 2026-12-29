@@ -211,6 +211,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 
 	// After the redaction rules: see RegisterToolOutputTruncation.
 	RegisterToolOutputTruncation(rt, DefaultToolOutputLimit)
+	recordAnswers(rt.agent)
 	if j != nil {
 		rt.govern(phaseRecord, func(a *core.Agent) { attachJournalResults(a.Hooks(), j) })
 	}

@@ -38,7 +38,41 @@ type Session struct {
 	UpdatedAt  time.Time
 	Compaction *CompactionCheckpoint
 	Context    *core.ContextUsage
+	// Delegations is what the called agents did, by the id of the delegate call.
+	Delegations map[string]Delegation
+	// AnsweredBy names the agent that answered one message only (an @name in the
+	// console), by the index of the message in Memory.
+	AnsweredBy map[int]string
 	memory     core.Memory
+}
+
+// DelegationStatus is how a delegation, or one tool used in it, is going.
+type DelegationStatus string
+
+const (
+	DelegationRunning   DelegationStatus = "running"
+	DelegationDone      DelegationStatus = "done"
+	DelegationError     DelegationStatus = "error"
+	DelegationCancelled DelegationStatus = "cancelled"
+	DelegationBlocked   DelegationStatus = "blocked" // tools only: denied before running
+)
+
+// Delegation is one call to delegate made by the agent of the run, with all the
+// work below it. What the called agent answered is the result of the call, in Memory.
+type Delegation struct {
+	Agent        string           `json:"agent"` // "" for a subagent without a name
+	Task         string           `json:"task"`
+	Status       DelegationStatus `json:"status"`
+	InputTokens  int              `json:"input_tokens"`
+	OutputTokens int              `json:"output_tokens"`
+	Tools        []DelegationTool `json:"tools"`
+}
+
+type DelegationTool struct {
+	Name   string           `json:"name"`
+	Arg    string           `json:"arg"`             // what it acts on, shortened
+	Agent  string           `json:"agent,omitempty"` // who used it, when it is not the called agent itself
+	Status DelegationStatus `json:"status"`
 }
 
 type CompactionCheckpoint struct {

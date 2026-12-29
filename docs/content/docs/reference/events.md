@@ -19,6 +19,7 @@ the journal are all consumers of the same stream.
 | `EventToolCall` | name, input | before a tool runs |
 | `EventToolResult` | name, result, is_error | after it returns |
 | `EventPermissionRequest` | agent, its caller, tool name, risk level, input, preview, reply channel | a gated call is waiting |
+| `EventDelegation` | id, agent, task, status, tokens, tools used, answer | a call to `delegate` begins or changes; each replaces the one before |
 | `EventUsage` | input and output tokens | after a model call |
 | `EventDone` | run id, result, text | the run finished |
 | `EventError` | run id, error | the run failed |

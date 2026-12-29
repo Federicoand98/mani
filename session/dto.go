@@ -21,6 +21,9 @@ type sessionDTO struct {
 	Messages   []messageDTO          `json:"messages"`
 	Compaction *CompactionCheckpoint `json:"compaction,omitempty"`
 	Context    *core.ContextUsage    `json:"context,omitempty"`
+
+	Delegations map[string]Delegation `json:"delegations,omitempty"`
+	AnsweredBy  map[int]string        `json:"answered_by,omitempty"`
 }
 
 type messageDTO struct {
@@ -64,6 +67,9 @@ func toSessionDTO(s *Session) sessionDTO {
 		Messages:   out,
 		Compaction: s.Compaction,
 		Context:    s.Context,
+
+		Delegations: s.Delegations,
+		AnsweredBy:  s.AnsweredBy,
 	}
 }
 
@@ -113,6 +119,9 @@ func (d sessionDTO) toSession() *Session {
 		memory:     core.NewInMemoryFrom(msgs),
 		Compaction: d.Compaction,
 		Context:    d.Context,
+
+		Delegations: d.Delegations,
+		AnsweredBy:  d.AnsweredBy,
 	}
 }
 

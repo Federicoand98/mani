@@ -1,5 +1,7 @@
 package app
 
+import "github.com/Federicoand98/mani/session"
+
 type EventType string
 
 const (
@@ -13,6 +15,7 @@ const (
 	EventCancelled         EventType = "cancelled"
 	EventUsage             EventType = "usage"
 	EventContext           EventType = "context"
+	EventDelegation        EventType = "delegation"
 )
 
 type Event struct {
@@ -71,6 +74,14 @@ func (p PermissionRequestPayload) Decide(d Decision, origin string) {
 type UsagePayload struct {
 	Input  int
 	Output int
+}
+
+// DelegationPayload is a delegation of the agent of the run as it stands now:
+// each one replaces the one before with the same ID, that of the delegate call.
+type DelegationPayload struct {
+	ID string
+	session.Delegation
+	Answer string // what the caller's model got back, once it did
 }
 
 type DonePayload struct {

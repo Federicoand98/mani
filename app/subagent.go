@@ -202,7 +202,9 @@ func (r *Runtime) callAgent(ctx context.Context, sa manifest.SubagentSpec, task 
 		child.journal = nil // the caller's: Close would close it
 		child.Close()
 	}()
-	child.adoptGovernance(slices.ContainsFunc(r.listed, func(f string) bool { return sameFile(f, sa.File) }))
+	watchDelegation(child.agent, func() {
+		child.adoptGovernance(slices.ContainsFunc(r.listed, func(f string) bool { return sameFile(f, sa.File) }))
+	})
 
 	depth := depthFrom(ctx) + 1
 	mem := core.NewInMemory()
@@ -270,7 +272,7 @@ func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec,
 		}
 	}
 
-	return tool.New(schema, core.RiskNone, func(ctx context.Context, input map[string]any) (string, error) {
+	return tool.New(schema, core.RiskNone, recordDelegation(func(ctx context.Context, input map[string]any) (string, error) {
 		c := rt.chainFrom(ctx, maxDepth)
 		depth := depthFrom(ctx)
 		if depth >= c.limit {
@@ -327,7 +329,7 @@ func buildDelegateTool(rt *Runtime, maxDepth int, specs []manifest.SubagentSpec,
 			return "", fmt.Errorf("delegate: sub-agent error: %w", err)
 		}
 		return res.Text, nil
-	})
+	}))
 }
 
 const genericDelegateDescription = "Delegates a sub-task to a sub-agent with fresh memory and the same tools. " +

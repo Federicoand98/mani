@@ -1,6 +1,7 @@
 package session
 
 import (
+	"reflect"
 	"sync"
 	"testing"
 
@@ -39,6 +40,9 @@ func TestFileStore_RoundTripKeepsEveryBlock(t *testing.T) {
 		core.ImageBlock{MediaType: "image/png", Data: png},
 	}})
 	s.Memory().Add(core.Message{Role: core.RoleAssistant, Content: []core.ContentBlock{core.TextBlock{Text: "a cat"}}})
+	s.Delegations = map[string]Delegation{"call_1": {Agent: "helper", Status: DelegationDone, InputTokens: 3,
+		Tools: []DelegationTool{{Name: "read", Arg: "a.txt", Status: DelegationBlocked}}}}
+	s.AnsweredBy = map[int]string{0: "helper"}
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +58,9 @@ func TestFileStore_RoundTripKeepsEveryBlock(t *testing.T) {
 	img, ok := msgs[0].Content[1].(core.ImageBlock)
 	if !ok || img.MediaType != "image/png" || string(img.Data) != string(png) {
 		t.Errorf("image lost: %#v", msgs[0].Content[1])
+	}
+	if !reflect.DeepEqual(got.Delegations, s.Delegations) || !reflect.DeepEqual(got.AnsweredBy, s.AnsweredBy) {
+		t.Errorf("after reload: delegations %+v, answered by %v", got.Delegations, got.AnsweredBy)
 	}
 	if got.Provider != "ollama" {
 		t.Errorf("provider = %q", got.Provider)

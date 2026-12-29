@@ -339,7 +339,7 @@ func (r *Runtime) spawnChild() *core.Agent {
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	r.inheritGovernance(child)
+	watchDelegation(child, func() { r.inheritGovernance(child) })
 
 	return child
 }
@@ -382,7 +382,7 @@ func (r *Runtime) spawnNamed(name string) (*core.Agent, manifest.SubagentSpec, e
 		child.AddTool(tool.ToDefinition(t), t)
 	}
 
-	r.inheritGovernance(child)
+	watchDelegation(child, func() { r.inheritGovernance(child) })
 
 	return child, spec, nil
 }
@@ -515,6 +515,8 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 		}
 		runCtx = context.WithValue(runCtx, contextRunKey{}, contextState)
 	}
+	delegations := &delegationLog{emit: func(ev Event) { ch <- ev }}
+	runCtx = context.WithValue(runCtx, delegationLogKey{}, delegations)
 	runCtx = WithPermissionEmit(runCtx, func(prp PermissionRequestPayload) {
 		ch <- Event{Type: EventPermissionRequest, Payload: prp}
 	})
@@ -531,6 +533,7 @@ func (r *Runtime) ExecuteIn(ctx context.Context, sess *session.Session, input st
 		defer cancel()
 
 		res, err := r.agent.Run(runCtx, sess.Memory(), input, em, attachments...)
+		delegations.close()
 		if contextState != nil && contextState.initialized {
 			messages, contextErr := projected(contextState.prefix, sess.Memory().Messages(), sess.Compaction)
 			if contextErr == nil {
