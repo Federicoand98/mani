@@ -263,6 +263,9 @@ library.
 
 ### Changed
 
+- **The built-in system prompt is short and in English.** The TUI and the agents without an
+  `identity.prompt` got a fixed one in Italian. An agent with an `output.schema` and no prompt now
+  gets it too, before the instruction about the schema.
 - **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
   in all, waits for a permission included. The timeout still limits each tool the subagent uses;
   `limits.max_duration` and `limits.max_iterations` bound the delegation.
@@ -316,6 +319,9 @@ library.
 
 ### Fixed
 
+- **`context.inject: false` leaves out only `AGENTS.md`.** It also dropped `identity.prompt` and the
+  instruction about `output.schema`, so the model never saw them. An agent with that setting now
+  receives its prompt, or the built-in one if it has none: check that it still does what you expect.
 - **A subagent's tokens count once.** With `context.compaction.mode: summary` they were added twice to
   `limits.max_tokens`, which stopped the run early.
 - **`delegate` tells the model which subagents exist.** With `capabilities.subagents`, the tool now

@@ -140,6 +140,9 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 
 	// 3. output schema (terminal tool `respond`)
 	sysPrompt := spec.Identity.Prompt
+	if sysPrompt == "" {
+		sysPrompt = baseSystemPrompt
+	}
 	if spec.Output.Schema.Type != "" {
 		schema := tool.ToolSchema{
 			Name:        "respond",
@@ -180,9 +183,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 
 	// 2. context
 	rt.declaredWindow = spec.Context.Window
-	if spec.Context.Inject {
-		registerContextInjectionWith(rt, sysPrompt, ws)
-	}
+	registerSystemPrompt(rt, sysPrompt, ws, spec.Context.Inject)
 
 	if spec.Context.Compaction.Enabled {
 		if spec.Context.Compaction.Mode != "summary" {

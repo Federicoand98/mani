@@ -8,41 +8,39 @@ import (
 	"github.com/Federicoand98/mani/core"
 )
 
-const baseSystemPrompt = "Sei mani, un micro harness. Sei conciso e preciso. Usa sempre i tool a tua disposizione per risolvere i problemi. Chiedi prima di azioni distruttive."
+// baseSystemPrompt is for the TUI and the agents without a prompt of their own.
+const baseSystemPrompt = "You are an agent run by mani, a runtime for AI agents. " +
+	"Be concise and precise. " +
+	"Use your tools to find out facts and do the work instead of guessing; you can only do what your tools allow. " +
+	"mani applies the user's permissions to every tool call: " +
+	"if one is denied, do not work around it, say what you could not do. " +
+	"If you have the `delegate` tool, use it for work that is self-contained or fits another agent better."
 
-// RegistrerContextInjection aggancia un prellmcall hook che antepone un messaggio
-// Role: system (base + AGENTS.md del workspace se presente) alla COPIA dei messaggi ad ogni chiamata.
+// RegistrerContextInjection adds a hook that puts a system message (the base
+// prompt, then AGENTS.md of the workspace if there is one) before the copy of
+// the messages sent at every call.
 func RegistrerContextInjection(rt *Runtime, workspace string) {
-	registerContextInjectionWith(rt, "", workspace)
+	registerSystemPrompt(rt, baseSystemPrompt, workspace, true)
 }
 
-func registerContextInjectionWith(rt *Runtime, customBase, workspace string) {
+// registerSystemPrompt sends prompt as the system message of every call;
+// agentsMD adds the AGENTS.md of the workspace, read each time.
+func registerSystemPrompt(rt *Runtime, prompt, workspace string, agentsMD bool) {
 	rt.OnPreLLMCall(func(ctx context.Context, p *core.PreLLMCallPayload) error {
-		sys := buildSystemPrompt(customBase, workspace)
-		if sys == "" {
+		if len(p.Messages) > 0 && p.Messages[0].Role == core.RoleSystem {
 			return nil
 		}
 
-		if len(p.Messages) > 0 && p.Messages[0].Role == core.RoleSystem {
-			return nil
+		sys := prompt
+		if agentsMD {
+			if data, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md")); err == nil {
+				sys += "\n\n# Project Context (AGENTS.md)\n" + string(data)
+			}
 		}
 
 		p.Messages = append([]core.Message{{Role: core.RoleSystem, Content: []core.ContentBlock{core.TextBlock{Text: sys}}}}, p.Messages...)
 		return nil
 	})
-}
-
-func buildSystemPrompt(customBase, workspace string) string {
-	sys := customBase
-	if sys == "" {
-		sys = baseSystemPrompt
-	}
-
-	if data, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md")); err == nil {
-		sys += "\n\n# Project Context (AGENTS.md)\n" + string(data)
-	}
-
-	return sys
 }
 
 // Simple compaction

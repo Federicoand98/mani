@@ -41,6 +41,9 @@ identity:
 agent's public contract: the name identifies the tool, and the description is what another model
 reads to decide whether to call it. Write the description for a model, not for a changelog.
 
+Without a `prompt` the agent gets a short built-in one: use the tools, stay within what they allow,
+do not work around a denial. A prompt of your own replaces it entirely.
+
 If the provider has no credentials or no base URL, the run fails. mani never switches to another
 model on your behalf.
 
@@ -194,7 +197,7 @@ filling the parent's context. `limits.subagent_depth` caps how deep delegation c
 ```yaml
 context:
   window: 0                      # no additional manifest ceiling
-  inject: true                   # pull AGENTS.md into the system prompt
+  inject: true                   # pull AGENTS.md into the system prompt; false leaves only that out
   compaction: { enabled: true, keep: 20 }
 ```
 
