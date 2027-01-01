@@ -168,6 +168,10 @@ func TestNotes_AFolderOutsideIsRefused(t *testing.T) {
 			t.Skipf("no junctions here: %v %s", err, out)
 		}
 	}
+	// Windows makes a link to a folder only if the folder is there already.
+	if err := os.MkdirAll(filepath.Join(outside, "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	chained := os.Symlink(linked, filepath.Join(f.dir, "chain")) == nil &&
 		os.Symlink(filepath.Join(linked, "deep"), filepath.Join(f.dir, "chaindeep")) == nil
 	up, err := filepath.Rel(f.dir, outside)

@@ -79,11 +79,38 @@ type draft struct {
 	rt    *app.Runtime
 	store session.Store // in memory: nothing of a trial reaches the disk
 	notes *trialNotes
+
+	mu      sync.Mutex
+	replies int // in progress: each still uses the Runtime and may write a note
+	ended   bool
 }
 
+// hold keeps the trial usable by a reply until the returned func runs.
+func (d *draft) hold() (release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.replies++
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.replies--
+		d.sweep()
+	}
+}
+
+// close ends the trial, once no reply uses it.
 func (d *draft) close() {
-	d.rt.Close()
-	d.notes.end()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ended = true
+	d.sweep()
+}
+
+func (d *draft) sweep() {
+	if d.ended && d.replies == 0 {
+		d.rt.Close()
+		d.notes.remove()
+	}
 }
 
 type turn struct {
@@ -642,7 +669,7 @@ func (c *chats) start(id string, st session.Store, msg wire.ClientMsg, sub *subs
 // or the one of the conversation. Called with c.mu held.
 func (c *chats) runtimeFor(sess *session.Session, st session.Store, keep int, mentioned string) (*app.Runtime, func(), string, error) {
 	if d := c.drafts[sess.ID]; d != nil {
-		return d.rt, d.notes.hold(), "", nil
+		return d.rt, d.hold(), "", nil
 	}
 	if mentioned != "" {
 		return c.mentioned(c.ctx, st, mentioned, sess)

@@ -268,8 +268,6 @@ type trialNotes struct {
 	mu     sync.Mutex
 	root   string // "" until the first copy
 	copies []notesCopy
-	users  int // replies in progress: one still writing would bring the folder back
-	ended  bool
 }
 
 type notesCopy struct{ from, to string }
@@ -305,29 +303,12 @@ func (t *trialNotes) use(spec *manifest.Spec) error {
 	return nil
 }
 
-// hold keeps the copies until the returned func runs.
-func (t *trialNotes) hold() (release func()) {
+// remove deletes the copies. No reply may be using them: one still writing
+// would bring the folder back.
+func (t *trialNotes) remove() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.users++
-	return func() {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		t.users--
-		t.sweep()
-	}
-}
-
-// end removes the copies, once no reply uses them.
-func (t *trialNotes) end() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.ended = true
-	t.sweep()
-}
-
-func (t *trialNotes) sweep() {
-	if t.ended && t.users == 0 && t.root != "" {
+	if t.root != "" {
 		_ = os.RemoveAll(t.root)
 	}
 }

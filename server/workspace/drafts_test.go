@@ -202,7 +202,7 @@ func TestDraft_NotesWorkOnACopy(t *testing.T) {
 		ws.collect("permission_request")
 		c := e.srv.chats
 		c.mu.Lock()
-		trial := c.drafts[d.ID].notes
+		trial := c.drafts[d.ID]
 		c.mu.Unlock()
 		other := trial.hold() // as a reply slow to stop
 		endTrial(e, d)

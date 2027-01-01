@@ -60,7 +60,7 @@ func (s *Server) handleCreateDraft(w http.ResponseWriter, r *http.Request) {
 	started := false
 	defer func() {
 		if !started {
-			trial.end()
+			trial.remove()
 		}
 	}()
 	if err := trial.use(&spec); err != nil {
