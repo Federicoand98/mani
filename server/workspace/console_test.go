@@ -480,14 +480,11 @@ func TestConsole_SwitchingEndsAnAgentThatNeverStarts(t *testing.T) {
 	old := e.srv
 	go func() { _, _, _ = old.acquireChatAgent(old.chats.ctx, "hung.yaml", "", "") }()
 	<-started
-	// A daemon its scan had already let through, as reconcile starts it.
+	// A daemon its scan had already let through. It may still start: reconcile
+	// records it, so the switch ends it before its Runtime closes.
 	late := triggered("late", "1h")
 	write(t, a, "agents/late.yaml", late)
-	old.daemons.wg.Add(1)
-	go func() {
-		defer old.daemons.wg.Done()
-		old.daemons.start("agents/late.yaml", filepath.Join(a, "agents", "late.yaml"), []byte(late), "v", 0, false, 0)
-	}()
+	old.daemons.reconcile("agents/late.yaml", filepath.Join(a, "agents", "late.yaml"), []byte(late), 0, false)
 	eventually(t, "the daemon waits for its Runtime", func() bool {
 		locks, _ := os.ReadDir(filepath.Join(a, "agents", ".mani", "locks"))
 		return len(locks) > 0
