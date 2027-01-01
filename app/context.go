@@ -20,12 +20,13 @@ const baseSystemPrompt = "You are an agent run by mani, a runtime for AI agents.
 // prompt, then AGENTS.md of the workspace if there is one) before the copy of
 // the messages sent at every call.
 func RegistrerContextInjection(rt *Runtime, workspace string) {
-	registerSystemPrompt(rt, baseSystemPrompt, workspace, true)
+	registerSystemPrompt(rt, baseSystemPrompt, workspace, true, nil)
 }
 
 // registerSystemPrompt sends prompt as the system message of every call;
-// agentsMD adds the AGENTS.md of the workspace, read each time.
-func registerSystemPrompt(rt *Runtime, prompt, workspace string, agentsMD bool) {
+// agentsMD adds the AGENTS.md of the workspace, and notes what it returns, both
+// read each time. notes is nil for an agent without Notes.
+func registerSystemPrompt(rt *Runtime, prompt, workspace string, agentsMD bool, notes func() string) {
 	rt.OnPreLLMCall(func(ctx context.Context, p *core.PreLLMCallPayload) error {
 		if len(p.Messages) > 0 && p.Messages[0].Role == core.RoleSystem {
 			return nil
@@ -36,6 +37,9 @@ func registerSystemPrompt(rt *Runtime, prompt, workspace string, agentsMD bool) 
 			if data, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md")); err == nil {
 				sys += "\n\n# Project Context (AGENTS.md)\n" + string(data)
 			}
+		}
+		if notes != nil {
+			sys += notes()
 		}
 
 		p.Messages = append([]core.Message{{Role: core.RoleSystem, Content: []core.ContentBlock{core.TextBlock{Text: sys}}}}, p.Messages...)

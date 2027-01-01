@@ -196,8 +196,16 @@ func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, ps := manifest.CheckFile(data, abs)
-	writeJSON(w, http.StatusOK, AgentFile{Path: rel, Text: string(data), Version: version(data), Problems: toProblems(ps)})
+	writeJSON(w, http.StatusOK, agentFile(abs, rel, data))
+}
+
+func agentFile(abs, rel string, data []byte) AgentFile {
+	spec, ps := manifest.CheckFile(data, abs)
+	f := AgentFile{Path: rel, Text: string(data), Version: version(data), Problems: toProblems(ps)}
+	if n := spec.Context.Notes; n.Enabled && n.Path == "" {
+		f.NotesPath = filepath.ToSlash(spec.NotesPath())
+	}
+	return f
 }
 
 // handlePutAgent saves an existing manifest. A save carries the version the
@@ -279,8 +287,7 @@ func (s *Server) writeAgent(w http.ResponseWriter, abs, rel string, data []byte,
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_, ps := manifest.CheckFile(data, abs)
-	writeJSON(w, code, AgentFile{Path: rel, Text: string(data), Version: version(data), Problems: toProblems(ps)})
+	writeJSON(w, code, agentFile(abs, rel, data))
 }
 
 func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
@@ -318,18 +325,24 @@ func (s *Server) handleCheckAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad request body: "+err.Error())
 		return
 	}
+	var spec manifest.Spec
 	var ps []manifest.Problem
 	if in.Path == "" {
-		_, ps = manifest.Check([]byte(in.Text), s.opt.Dir)
+		spec, ps = manifest.Check([]byte(in.Text), s.opt.Dir)
 	} else {
 		abs, err := s.resolve(in.Path, true)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		_, ps = manifest.CheckFile([]byte(in.Text), abs)
+		spec, ps = manifest.CheckFile([]byte(in.Text), abs)
 	}
-	writeJSON(w, http.StatusOK, CheckResult{Problems: toProblems(ps)})
+	shared, err := s.notesSharedWith(spec, in.Path)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, CheckResult{Problems: toProblems(ps), NotesSharedWith: shared})
 }
 
 // handleFolders lists the subfolders of a folder inside the working directory.

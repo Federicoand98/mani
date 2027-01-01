@@ -2,7 +2,8 @@
 #
 # A daily check: every morning it runs read-only commands and reports what is
 # out of the ordinary. Nobody is there to answer a question at 07:00, so the
-# tools are allowed and the rules below decide what a command may never do.
+# tools are allowed and the rules below decide what a command may never do. Its
+# notes remember what it already reported, so it does not repeat it every day.
 
 identity:                    # who thinks?
   name: daily-monitor
@@ -11,7 +12,10 @@ identity:                    # who thinks?
   model: qwen3.5:9b
   prompt: |
     Check free disk space, memory use and the services that should be running.
-    Report only what is out of the ordinary, in a few lines. Never change anything.
+    Report only what is out of the ordinary and new, in a few lines: your notes say what you
+    already reported, so do not repeat it unless it got worse. If nothing is new, say so.
+    Then update the notes: add what you reported, with the date, and remove what is solved.
+    Apart from your notes, never change anything.
 
 capabilities:                # what can it do?
   workspace: .
@@ -19,17 +23,22 @@ capabilities:                # what can it do?
     - name: bash
     - name: read
 
+context:                     # what does it see and remember?
+  notes:
+    enabled: true            # Markdown files kept in notes/<name of the agent>
+
 policy:                      # what is it allowed to do?
   tools:
     bash: allow              # "ask" would mean "deny" here: the run starts alone
     read: allow
+    notes_write: allow       # comes with context.notes, like notes_read
   rules:                     # checked on every call, before it runs
     - { tool: bash, pattern: 'rm\s', action: deny, label: "no deleting" }
     - { tool: bash, pattern: '^\s*sudo\b', action: deny, label: "no sudo" }
     - { tool: bash, pattern: '>', action: deny, label: "no writing through redirects" }
 
 limits:                      # how much may it consume?
-  max_tool_calls: 10
+  max_tool_calls: 15
   max_duration: 2m
   tool_timeout: 30s
 

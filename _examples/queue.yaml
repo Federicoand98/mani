@@ -10,10 +10,17 @@ identity:
   description: "Unattended nightly maintenance"
   provider: anthropic
   model: claude-sonnet-5
-  prompt: "You are a night maintenance agent."
+  prompt: |
+    You are a night maintenance agent. Your notes say what you already reported:
+    report only what is new, then note it with the date.
 
 capabilities:
   tools: [read, bash]
+
+context:
+  notes:                          # Markdown files that survive a restart: no repeat alerts
+    enabled: true
+    path: ./notes/night-maintainer
 
 policy:
   tools:
@@ -35,7 +42,6 @@ run:
     - type: every
       every: 30m
       name: disk-watch
-      memory: persistent          # remembers what it already reported, no repeat alerts
       prompt: "Check disk space and report partitions above 85%."
   scheduler:
     path: ./queue                 # ⇒ durable queue: survives restarts and crashes

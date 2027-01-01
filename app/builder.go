@@ -30,8 +30,9 @@ type daemonOptions struct {
 type BuildOption func(*buildOptions)
 
 type buildOptions struct {
-	agents AgentSource
-	caller *Runtime // nil unless delegate builds the agent
+	agents        AgentSource
+	caller        *Runtime // nil unless delegate builds the agent
+	readOnlyNotes bool
 }
 
 // calledBy builds an agent that caller delegates to: the network policies of the
@@ -84,6 +85,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 	if o.caller != nil {
 		rt.caller, inherited = o.caller, o.caller.networks
 	}
+	rt.notesReadOnly = o.readOnlyNotes || o.caller != nil && o.caller.notesReadOnly
 	rt.path, rt.workspace, rt.agents, rt.build = spec.Path, ws, o.agents, Build
 	// i subagent vanno noti PRIMA di costruire il tool delegate (gli servono i nomi per l'enum)
 	subagents := withHostAgents(spec, o.agents.Agents())
@@ -138,6 +140,13 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 		}
 	}
 
+	var notesIndex func() string
+	if spec.Context.Notes.Enabled {
+		if notesIndex, err = registerNotes(rt, spec); err != nil {
+			return nil, fmt.Errorf("build: %w", err)
+		}
+	}
+
 	// 3. output schema (terminal tool `respond`)
 	sysPrompt := spec.Identity.Prompt
 	if sysPrompt == "" {
@@ -183,7 +192,7 @@ func Build(ctx context.Context, spec manifest.Spec, opts ...BuildOption) (_ *Run
 
 	// 2. context
 	rt.declaredWindow = spec.Context.Window
-	registerSystemPrompt(rt, sysPrompt, ws, spec.Context.Inject)
+	registerSystemPrompt(rt, sysPrompt, ws, spec.Context.Inject, notesIndex)
 
 	if spec.Context.Compaction.Enabled {
 		if spec.Context.Compaction.Mode != "summary" {

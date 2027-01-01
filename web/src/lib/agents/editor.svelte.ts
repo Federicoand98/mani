@@ -1,6 +1,7 @@
 import { agentsApi, ApiError } from '../api/client.ts';
-import type { Problem } from '../api/types.ts';
+import type { AgentFile, AgentRef, Problem } from '../api/types.ts';
 import { Manifest, type Path } from './doc.ts';
+import { defaultNotesPath, notesOn, pinned } from './notes.ts';
 
 // A manifest being edited: its text, the problems mani finds in it, and reads
 // that touch `rev`, so the fields re-render when the document changes. Writes
@@ -12,11 +13,18 @@ export class ManifestState {
 	path: string;
 	text = $state('');
 	problems = $state<Problem[]>([]);
+	/** The other agents with the same folder of notes, as of the last check. */
+	notesSharedWith = $state<AgentRef[]>([]);
+	/** Of a saved agent: where its notes are while the file on disk leaves it to the name. */
+	notesPath = $state<string | undefined>();
 	rev = $state(0);
 	checking = $state(false);
 	checkError = $state('');
 	m = new Manifest('');
 
+	/** Nothing is in its notes yet, so their default folder can follow the name. */
+	protected isNew = true;
+	private autoNotes = '';
 	private checkTimer: ReturnType<typeof setTimeout> | undefined;
 	private checkEpoch = 0;
 
@@ -48,7 +56,15 @@ export class ManifestState {
 	/** Applies a change from a field to the document and the text. */
 	edit(fn: (m: Manifest) => void) {
 		if (!this.m.ok) return;
+		const notes = ['context', 'notes', 'path'];
+		const before = this.m.str(notes);
+		const auto = this.isNew && before !== '' && [this.autoNotes, defaultNotesPath(this.m, this.path)].includes(before);
 		fn(this.m);
+		if (auto && this.m.str(notes) === before) {
+			// While the name is empty, between two names, the folder stays.
+			this.autoNotes = this.m.str(['identity', 'name']) ? defaultNotesPath(this.m, this.path) : before;
+			this.m.set(notes, this.autoNotes);
+		}
 		this.text = this.m.toString();
 		this.rev++;
 		this.scheduleCheck();
@@ -84,6 +100,7 @@ export class ManifestState {
 			const result = await agentsApi.check(text, path);
 			if (epoch === this.checkEpoch && text === this.text && path === this.path) {
 				this.problems = result.problems;
+				this.notesSharedWith = result.notesSharedWith ?? [];
 				this.checkError = '';
 			}
 		} catch (e) {
@@ -99,6 +116,7 @@ export class ManifestState {
 // The editor of a manifest saved on disk: load, save with a version, and watch
 // the file for changes made elsewhere (M3-6).
 export class AgentEditor extends ManifestState {
+	protected override isNew = false;
 	saved = $state('');
 	version = $state('');
 	loading = $state(true);
@@ -115,19 +133,23 @@ export class AgentEditor extends ManifestState {
 		return this.text !== this.saved;
 	}
 
-	private adopt(text: string, version: string, problems: Problem[]) {
+	private adopt({ text, version, problems, notesPath }: AgentFile) {
+		this.notesPath = notesPath;
 		this.text = this.saved = text;
 		this.version = version;
 		this.problems = problems;
 		this.m = new Manifest(text);
 		this.rev++;
+		// Only a check says who shares the notes.
+		if (notesOn(this.m)) void this.check();
+		else this.notesSharedWith = [];
 	}
 
 	async load() {
-		this.loading = true;
+		this.loading = !this.version; // a reload keeps the page up, with the note being edited in it
 		try {
 			const f = await agentsApi.get(this.path);
-			this.adopt(f.text, f.version, f.problems);
+			this.adopt(f);
 			this.error = '';
 		} catch (e) {
 			this.error = (e as Error).message;
@@ -140,8 +162,9 @@ export class AgentEditor extends ManifestState {
 	async save(force = false): Promise<boolean> {
 		this.saving = true;
 		try {
+			this.setText(pinned(this.text, this.path, this.saved, this.notesPath));
 			const f = await agentsApi.save(this.path, { text: this.text, version: this.version, force });
-			this.adopt(f.text, f.version, f.problems);
+			this.adopt(f);
 			this.conflict = false;
 			this.external = null;
 			return true;
@@ -170,7 +193,7 @@ export class AgentEditor extends ManifestState {
 			try {
 				const f = await agentsApi.get(this.path);
 				if (f.version === this.version) return;
-				if (!this.dirty) this.adopt(f.text, f.version, f.problems);
+				if (!this.dirty) this.adopt(f);
 				else this.external = { text: f.text, version: f.version };
 			} catch {
 				// deleted or unreachable: the next save reports it

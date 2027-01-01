@@ -37,7 +37,8 @@ ${daily ? 'run:\n  triggers:\n    - { type: daily, at: "07:30", prompt: "Count t
 
 // A fake Ollama: two models, and /api/chat streaming one word per chunk. A
 // message containing "slow" streams a word every 400 ms; one containing "code"
-// gets a fenced code block back. /__last returns the last chat request.
+// gets a fenced code block back; "note NAME: TEXT" writes TEXT in the note NAME.
+// /__last returns the last chat request.
 function fakeOllama(): Promise<Server> {
 	let last = '';
 	const requests: unknown[] = [];
@@ -102,6 +103,7 @@ function fakeOllama(): Promise<Server> {
 				const fixes = tries > 0 && msgs.filter((m) => m.role === 'tool').length === 1 && lastMsg.content.includes('bash');
 				const proposes = has('propose_agent') && said.startsWith('create an agent') && (tries === 0 || fixes);
 				const handOver = said.startsWith('create an agent') ? [said, 'agent-builder', said] : said.match(/^delegate ([^:]+): (.+)$/s);
+				const note = said.match(/^note (\S+): (.+)$/s);
 				const toolCall = proposes
 					? {
 							name: 'propose_agent',
@@ -113,6 +115,8 @@ function fakeOllama(): Promise<Server> {
 						}
 					: lastMsg.role === 'user' && handOver
 						? { name: 'delegate', arguments: { agent: handOver[1], task: handOver[2] } }
+					: lastMsg.role === 'user' && note
+						? { name: 'notes_write', arguments: { name: note[1], action: 'replace', content: note[2] } }
 						: lastMsg.role === 'user' && said.includes('write it')
 							? { name: 'write', arguments: { path: 'out.txt', content: 'written' } }
 					: lastMsg.role === 'user' && said.includes('read notes')

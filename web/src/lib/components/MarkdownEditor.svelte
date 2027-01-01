@@ -2,7 +2,11 @@
 	import DOMPurify from 'dompurify';
 	import { renderMarkdown } from '../chat/markdown.ts';
 
-	let { id, value, onchange }: { id: string; value: string; onchange: (value: string) => void } = $props();
+	let { id, value, onchange, label = 'Instructions', path = 'identity.prompt' }: {
+		id: string; value: string; onchange: (value: string) => void; label?: string;
+		/** The manifest field it edits, "" when it is not one. */
+		path?: string;
+	} = $props();
 	let preview = $state(false);
 	let editor: HTMLTextAreaElement;
 	const html = $derived(preview ? DOMPurify.sanitize(renderMarkdown(value), {
@@ -46,7 +50,7 @@
 <div class="markdown-editor">
 	<div class="editor-head">
 		<span class="cap">Markdown</span>
-		<div class="row" role="group" aria-label="Instructions mode">
+		<div class="row" role="group" aria-label="{label} mode">
 			<button type="button" class="btn ghost small" aria-pressed={!preview} onclick={() => (preview = false)}>Write</button>
 			<button type="button" class="btn ghost small" aria-pressed={preview} onclick={() => (preview = true)}>Preview</button>
 		</div>
@@ -56,10 +60,10 @@
 			<button type="button" class="btn ghost small" aria-label={label} title={label} onclick={() => format(action)}>{text}</button>
 		{/each}
 	</div>
-	<textarea {id} class="input mono" rows="9" data-path="identity.prompt" {value} bind:this={editor} spellcheck="false" hidden={preview} oninput={(e) => onchange(e.currentTarget.value)} onkeydown={shortcut}></textarea>
+	<textarea {id} class="input mono" rows="9" data-path={path || undefined} {value} bind:this={editor} spellcheck="false" hidden={preview} oninput={(e) => onchange(e.currentTarget.value)} onkeydown={shortcut}></textarea>
 	{#if preview}
 		<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitized by renderMarkdown and DOMPurify -->
-		<div class="preview md" role="region" aria-label="Instructions preview">{@html html}</div>
+		<div class="preview md" role="region" aria-label="{label} preview">{@html html}</div>
 	{/if}
 </div>
 

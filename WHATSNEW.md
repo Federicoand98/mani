@@ -26,6 +26,9 @@ Notes for the people who use mani, newest first. The full list of changes is in 
 - **Schedules and approvals.** Agents with triggers run while the console is open. Pause them,
   run them now, or add a new schedule; when a scheduled run needs your OK, it waits in Approvals
   instead of failing.
+- **Agents that remember.** Turn on Notes and an agent keeps its own notes from one run to the
+  next, even after you restart mani: a nightly check can tell you only what is new. In the agent's
+  Notes tab you read what it remembers, correct it or delete it.
 - **Hosted MCP servers.** Connect an agent to an MCP server on the web, sign in when it asks,
   and pick which of its tools the agent may use. Keep tokens as Secrets in Settings: they never
   leave your machine.

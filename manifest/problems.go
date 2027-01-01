@@ -146,6 +146,11 @@ func (s Spec) Problems() []Problem {
 	if s.Context.Compaction.KeepTurns < 0 {
 		add("context.compaction.keep_turns", "context.compaction.keep_turns must not be negative")
 	}
+	if n := s.Context.Notes; n.Path != "" && strings.TrimSpace(n.Path) == "" {
+		add("context.notes.path", "context.notes.path must not be blank")
+	} else if n.Path != "" && !n.Enabled {
+		add("context.notes.path", "context.notes.path has no effect without context.notes.enabled: true")
+	}
 	if n := s.Limits.MaxOutputTokens; n < 0 || n > 1<<30 {
 		add("limits.max_output_tokens", "limits.max_output_tokens must be between 0 and %d", 1<<30)
 	}
@@ -167,6 +172,11 @@ func (s Spec) Problems() []Problem {
 			if ref.Schema.Type == "" {
 				add(at, "tool subprocess %q requires schema.type", ref.Name)
 			}
+			if s.Context.Notes.Enabled && isNotesTool(ref.Name) {
+				add(at+".name", "tool %q is the name of a tool of context.notes: choose another one", ref.Name)
+			}
+		} else if isNotesTool(ref.Name) {
+			add(at, "tool %q is not declared: it comes with context.notes.enabled: true", ref.Name)
 		} else if !IsBuiltinTool(ref.Name) {
 			add(at, "tool unknown %q (built-in: %s)", ref.Name, strings.Join(BuiltinTools(), ", "))
 		}
@@ -257,6 +267,12 @@ func (s Spec) Problems() []Problem {
 			continue
 		}
 		for _, t := range sa.Tools {
+			if isNotesTool(t) && !declared[t] {
+				if !s.Context.Notes.Enabled {
+					add(at+".tools", "subagent %q: tool %q needs context.notes.enabled: true", sa.Name, t)
+				}
+				continue
+			}
 			if !IsBuiltinTool(t) && !declared[t] {
 				add(at+".tools", "subagent %q: tool unknown %q", sa.Name, t)
 			}

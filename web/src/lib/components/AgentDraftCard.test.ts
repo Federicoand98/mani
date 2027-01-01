@@ -74,6 +74,14 @@ it('writes the draft as it is, once, and then says how to call it', async () => 
 	expect(button('Save')).toBeUndefined();
 });
 
+it('writes the folder of the notes a draft leaves to its name', async () => {
+	const create = vi.spyOn(agentsApi, 'create').mockResolvedValue({} as AgentFile);
+	const notes = 'context:\n  notes:\n    enabled: true\n';
+	show(TEXT + notes);
+	await click('Save');
+	expect(create.mock.calls[0][1]).toBe(TEXT + notes + '    path: notes/digest\n');
+});
+
 it('keeps the draft when the file is already there', async () => {
 	vi.spyOn(agentsApi, 'create').mockRejectedValue(new ApiError(409, 'agents/digest.yaml already exists'));
 	show();

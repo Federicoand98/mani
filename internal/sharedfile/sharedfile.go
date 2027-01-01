@@ -29,6 +29,10 @@ func Read(path string) (data []byte, err error) {
 	return data, err
 }
 
+// Retry runs op, a call on a file that others may be using, for those who do not
+// reach it by path (os.Root).
+func Retry(op func() error) error { return retry(op) }
+
 // Replace is os.Rename of tmp over path.
 func Replace(tmp, path string) error {
 	return retry(func() error { return os.Rename(tmp, path) })

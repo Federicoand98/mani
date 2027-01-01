@@ -3,7 +3,7 @@
 	import type { Problem } from '#lib/api/types.ts';
 	import { Manifest } from '#lib/agents/doc.ts';
 	import type { ManifestState } from '#lib/agents/editor.svelte.ts';
-	import { MAIN_SECTIONS, ADVANCED_SECTIONS, sectionFor, type SetupSection } from '#lib/agents/wizard.ts';
+	import { MAIN_SECTIONS, ADVANCED_SECTIONS, NOTES_SECTION, sectionFor, type SetupSection } from '#lib/agents/wizard.ts';
 	import AgentSetup from '#lib/components/AgentSetup.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import ResizablePanels from '#lib/components/ResizablePanels.svelte';
@@ -14,7 +14,7 @@
 	let {
 		st, title, primary, onprimary, busy = false, ready, path, folder, blockers = [],
 		section = $bindable('agent'), error = $bindable(''), trialBusy = $bindable(false), worked = $bindable(false),
-		file, actions, children, mcpSignIn = false
+		file, notes, actions, children, mcpSignIn = false
 	}: {
 		st: ManifestState;
 		title: string;
@@ -31,6 +31,8 @@
 		trialBusy?: boolean;
 		worked?: boolean;
 		file?: Snippet;
+		/** The Notes tab of a saved agent; it stays mounted, so an edit survives a look at another tab. */
+		notes?: Snippet;
 		actions?: Snippet;
 		children?: Snippet;
 		mcpSignIn?: boolean;
@@ -62,7 +64,10 @@
 
 	const advancedSections = $derived(file ? ADVANCED_SECTIONS : ADVANCED_SECTIONS.filter(([key]) => key !== 'file'));
 	const advanced = $derived(advancedSections.some(([key]) => key === section));
-	const tabs = $derived(advanced ? advancedSections : MAIN_SECTIONS);
+	const tabs = $derived(advanced ? advancedSections : notes ? [...MAIN_SECTIONS, NOTES_SECTION] : MAIN_SECTIONS);
+	const fields = $derived(section === 'file' || section === 'notes' ? null : section);
+	let notesOpened = $state(false);
+	$effect(() => { if (section === 'notes') notesOpened = true; });
 	const invalid = $derived(blockers.length > 0 || fieldErrors.length > 0 || st.problems.length > 0 || !!st.checkError);
 	const staleTrial = $derived(trial !== null && (trial.text !== st.text || trial.folder !== folder));
 	$effect(() => { worked = workedText !== '' && workedText === st.text && workedFolder === folder; });
@@ -132,10 +137,11 @@
 		</div>
 		<div class="form-scroll" id="setup-panel" role="tabpanel" aria-labelledby="setup-tab-{section}">
 			{#if !st.parses && st.text}<div class="banner error parse"><Icon name="warn" /><span>{m.editor.noParse}</span><button class="btn secondary small" onclick={() => showYaml()}>{m.editor.editAsYaml}</button></div>{/if}
-			<fieldset disabled={busy || !st.parses} hidden={section === 'file'}>
-				<AgentSetup ed={st} section={section === 'file' ? 'agent' : section} onerrors={(errors) => (fieldErrors = errors)} {mcpSignIn} />
+			<fieldset disabled={busy || !st.parses} hidden={!fields}>
+				<AgentSetup ed={st} section={fields ?? 'agent'} onerrors={(errors) => (fieldErrors = errors)} {mcpSignIn} />
 			</fieldset>
 			{#if section === 'file' && file}<div class="file-panel stack">{@render file()}</div>{/if}
+			{#if notes && notesOpened}<div hidden={section !== 'notes'}>{@render notes()}</div>{/if}
 			{#if blockers.length || fieldErrors.length || st.problems.length || st.checkError}
 				<div class="validation" role="status">
 					{#each [...blockers, ...fieldErrors] as message, i (i)}<p>{message}</p>{/each}

@@ -15,6 +15,12 @@ library.
 
 ### Added
 
+- **Notes: an agent remembers from one run to the next.** `context.notes: { enabled: true, path: ... }`
+  gives it a folder of Markdown files, `notes/<agent>` by default, that survives a restart. The index,
+  `NOTES.md`, is in front of the model at every call, as data and not as instructions; `notes_read` and
+  `notes_write` open and change the files, under `policy.tools` and `policy.redact`, within fixed size
+  limits. In `mani batch` and in flows notes are read-only. The `monitor` template uses them to report
+  only what is new. For library users: `app.WithReadOnlyNotes` and the package `tool/notes`.
 - **A subagent can be another agent.** `subagents: [{ agent: ./reviewer.yaml }]` makes `delegate` run
   that manifest with its own prompt, model, tools, workspace and limits; its name and description
   come from the file when they are not written. The file is read at every delegation. A `deny` of any

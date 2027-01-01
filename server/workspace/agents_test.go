@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -158,6 +159,49 @@ func TestAgents_CheckTakesTheUnsavedTextInACircle(t *testing.T) {
 	f.do("POST", "/api/agents/check", `{"text":`+quote(agent("a", "./b.yaml", "1m"))+`,"path":"a.yaml"}`, &res)
 	if len(res.Problems) != 0 {
 		t.Errorf("problems = %+v, want none", res.Problems)
+	}
+}
+
+// The console writes this path before a rename: it must be the one mani uses.
+func TestAgents_SayWhereTheNotesAreByDefault(t *testing.T) {
+	f := newFixture(t)
+	for text, want := range map[string]string{
+		keeper("007", ""):      "notes/007",
+		keeper("a", "notes/b"): "",
+		reader("a", "."):       "",
+	} {
+		write(t, f.dir, "a.yaml", text)
+		var got AgentFile
+		if f.do("GET", "/api/agents/file/a.yaml", "", &got); got.NotesPath != want {
+			t.Errorf("notesPath = %q, want %q for\n%s", got.NotesPath, want, text)
+		}
+	}
+}
+
+func TestAgents_CheckNamesWhoSharesTheNotes(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.dir, "a.yaml", keeper("a", "notes/x"))
+	write(t, f.dir, "agents/b.yaml", keeper("b", "./notes/x")) // from --dir, not from its own folder
+	write(t, f.dir, "off.yaml", reader("x", "."))
+	write(t, f.dir, "other.yaml", keeper("other", ""))
+	write(t, f.dir, "x.yaml", keeper("x", "")) // notes/x is its default
+	a, b, x := AgentRef{Name: "a", Path: "a.yaml"}, AgentRef{Name: "b", Path: "agents/b.yaml"}, AgentRef{Name: "x", Path: "x.yaml"}
+	for _, tc := range []struct {
+		name, text, path string
+		want             []AgentRef
+	}{
+		{"a saved agent, never itself", keeper("a", "./notes/x"), "a.yaml", []AgentRef{b, x}},
+		{"a new agent, by its default", keeper("x", ""), "new.yaml", []AgentRef{a, b, x}},
+		{"a folder of its own", keeper("a", "notes/alone"), "a.yaml", nil},
+		{"notes off", reader("x", "."), "x.yaml", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var res CheckResult
+			f.do("POST", "/api/agents/check", `{"text":`+quote(tc.text)+`,"path":`+quote(tc.path)+`}`, &res)
+			if len(res.Problems) != 0 || !slices.Equal(res.NotesSharedWith, tc.want) {
+				t.Errorf("problems %+v, shared with %+v, want %+v", res.Problems, res.NotesSharedWith, tc.want)
+			}
+		})
 	}
 }
 

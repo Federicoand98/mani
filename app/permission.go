@@ -122,7 +122,7 @@ func (m *PermissionManager) checkTool(ctx context.Context, toolName string, def 
 		RiskLevel: level.String(),
 		Input:     input,
 		Respond:   respond,
-		Preview:   renderPreview(input),
+		Preview:   renderPreview(toolName, input),
 		depth:     depthFrom(ctx),
 		origin:    &origin,
 	})

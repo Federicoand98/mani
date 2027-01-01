@@ -41,6 +41,8 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 		mask = append(mask, maskRule{re: regexp.MustCompile(m.Pattern), with: m.With})
 	}
 
+	rt.mask = mask
+
 	if len(deny) > 0 {
 		denyHook := func(ctx context.Context, p *core.PreToolUsePayload) error {
 			in := serializeInput(p.Input)
@@ -59,13 +61,7 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 	if len(mask) > 0 {
 		maskHook := func(ctx context.Context, p *core.PostToolUsePayload) error {
 			masked := false
-			for _, m := range mask {
-				if m.re.MatchString(p.Result) {
-					p.Result = m.re.ReplaceAllString(p.Result, m.with)
-					masked = true
-				}
-			}
-
+			p.Result, masked = applyMask(mask, p.Result)
 			if masked {
 				rt.recordGovernance(ctx, "mask", p.ToolName, "")
 			}
@@ -74,6 +70,25 @@ func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 		}
 		rt.govern(phaseMask, func(a *core.Agent) { a.Hooks().OnPostToolUse(maskHook) })
 	}
+}
+
+func applyMask(mask []maskRule, text string) (_ string, masked bool) {
+	for _, m := range mask {
+		if m.re.MatchString(text) {
+			text, masked = m.re.ReplaceAllString(text, m.with), true
+		}
+	}
+	return text, masked
+}
+
+// redact applies policy.redact, the callers' first, to a text that is not the
+// result of a tool: those have their hook.
+func (r *Runtime) redact(text string) string {
+	if r.caller != nil {
+		text = r.caller.redact(text)
+	}
+	text, _ = applyMask(r.mask, text)
+	return text
 }
 
 func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {

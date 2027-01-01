@@ -61,12 +61,15 @@ type Runtime struct {
 	askers     []asker                // who may want a permission request, the callers' included
 	caller     *Runtime               // the agent that called this one; govern waits for adoptGovernance
 	networks   []manifest.NetworkSpec // policy.network in force, the callers' included
-	journal    journal.Journal
-	agentInfo  journal.Agent  // who runs, for the journal and parked approvals
-	limitsInfo journal.Limits // the limits in force, for the journal
-	cancel     context.CancelFunc
-	clientErr  error      // != nil if provider is not available
-	mu         sync.Mutex // protege l'accesso a cancel
+	mask       []maskRule             // policy.redact of this agent alone: see redact
+	// notesReadOnly also holds for the agents this one calls: see WithReadOnlyNotes
+	notesReadOnly bool
+	journal       journal.Journal
+	agentInfo     journal.Agent  // who runs, for the journal and parked approvals
+	limitsInfo    journal.Limits // the limits in force, for the journal
+	cancel        context.CancelFunc
+	clientErr     error      // != nil if provider is not available
+	mu            sync.Mutex // protege l'accesso a cancel
 }
 
 type runIDKey struct{}

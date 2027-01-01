@@ -203,7 +203,7 @@ func (s *socket) send(m wire.ClientMsg) {
 
 func (s *socket) next() wire.ServerMsg {
 	s.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // a first bash on a cold Windows runner takes over 5s
 	defer cancel()
 	var m wire.ServerMsg
 	if err := wsjson.Read(ctx, s.conn, &m); err != nil {
