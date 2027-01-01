@@ -9,9 +9,19 @@ While the version is `0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
-Flows grow the three things real pipelines kept needing — parameters, filters and joins — and
-`app/` is split along its boundaries, which is a breaking change for anyone importing mani as a
-library.
+## [0.3.0] - 2027-01-01
+
+mani gets a console in the browser. `mani web` builds, tries, runs and schedules agents, shows what
+each run did and asks for the approvals it needs, with an assistant that delegates to your agents.
+Agents can keep notes from one run to the next, call each other and use hosted MCP servers. Flows
+gain parameters, filters and joins.
+
+Breaking, with the details under Changed:
+
+- `mani web` without `--dir` opens `~/mani`, not the current folder.
+- The tools of a hosted MCP server default to the `network` risk level, and its host must be on the
+  `policy.network.allow` list when there is one.
+- Library users: `app/` is split into packages, so import paths change.
 
 ### Added
 
@@ -299,19 +309,39 @@ library.
   `mani web --dir .` for the current folder. Nothing is moved: if the folder you start from has agents or
   conversations, the console says so and offers to open it. New agents now go in `agents/`; those
   elsewhere in the folder keep working.
-- **The built-in system prompt is short and in English.** The TUI and the agents without an
-  `identity.prompt` got a fixed one in Italian. An agent with an `output.schema` and no prompt now
-  gets it too, before the instruction about the schema.
-- **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
-  in all, waits for a permission included. The timeout still limits each tool the subagent uses;
-  `limits.max_duration` and `limits.max_iterations` bound the delegation.
-- **A denied host is refused before any request.** A tool set to `ask` whose host `policy.network`
-  denies no longer asks for permission first.
+
 - **Breaking: hosted MCP servers are network tools.** The tools of a server with `url` default to
   the `network` risk level (they were `execute`). With a `policy.network.allow` list, the server's
   host must be on it: a manifest that worked before without it now fails `mani validate`. A server
   with `command` keeps `execute`. For library users, `mcp.Connect` uses `ServerSpec.Risk` as given:
   a zero value is `none`, no longer `execute`.
+
+- **Breaking: `app/` is split into packages along its boundaries.** For library users, at the
+  import level only — no behaviour changes:
+
+  | Before | After |
+  |---|---|
+  | `app.RuntimeSpec`, `app.LoadManifest`, `app.DefaultSpec` | `manifest.Spec`, `manifest.Load`, `manifest.Default` |
+  | `app.FlowSpec`, `app.LoadFlow(path)` | `manifest.Flow`, `manifest.LoadFlow(path, set)` |
+  | `app.Journal`, `app.RunRecord`, `app.ListFilter`, … | `journal.Journal`, `journal.RunRecord`, `journal.ListFilter`, … |
+  | `app.NewInMemoryJournal`, `app.NewJSONLJournal`, `app.NewMultiJournal` | `journal.NewInMemory`, `journal.NewJSONL`, `journal.NewMulti` |
+  | `app.SQLiteJournal`, `app.NewSQLiteJournal` | `sqlite.Journal`, `sqlite.New` (in `journal/sqlite`) |
+  | `app.TaskQueue`, `app.NewFileQueue`, `app.NewInMemoryQueue` | `scheduler.Queue`, … (in `internal/scheduler`) |
+
+  `app/` goes from about 4,800 lines to 2,600. `StepSpec.ForEach` and `StepSpec.FromAll` are now
+  `manifest.Sources`; build one with `manifest.One("step")`.
+
+- **The built-in system prompt is short and in English.** The TUI and the agents without an
+  `identity.prompt` got a fixed one in Italian. An agent with an `output.schema` and no prompt now
+  gets it too, before the instruction about the schema.
+
+- **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
+  in all, waits for a permission included. The timeout still limits each tool the subagent uses;
+  `limits.max_duration` and `limits.max_iterations` bound the delegation.
+
+- **A denied host is refused before any request.** A tool set to `ask` whose host `policy.network`
+  denies no longer asks for permission first.
+
 - **Two tools with the same name stop the agent at start,** naming both sources (MCP servers,
   built-ins, subprocess tools). Before, the last one silently won.
 
@@ -337,21 +367,6 @@ library.
   Behind it, `manifest.Check(data, baseDir)` returns `[]manifest.Problem` (field, line, message),
   and `Spec.Problems()` collects what `Validate` checks. `Validate` and `Load` still return the
   first problem, with the same wording as before.
-
-- **`app/` is split into packages along its boundaries.** Breaking for library users, at the
-  import level only — no behaviour changes:
-
-  | Before | After |
-  |---|---|
-  | `app.RuntimeSpec`, `app.LoadManifest`, `app.DefaultSpec` | `manifest.Spec`, `manifest.Load`, `manifest.Default` |
-  | `app.FlowSpec`, `app.LoadFlow(path)` | `manifest.Flow`, `manifest.LoadFlow(path, set)` |
-  | `app.Journal`, `app.RunRecord`, `app.ListFilter`, … | `journal.Journal`, `journal.RunRecord`, `journal.ListFilter`, … |
-  | `app.NewInMemoryJournal`, `app.NewJSONLJournal`, `app.NewMultiJournal` | `journal.NewInMemory`, `journal.NewJSONL`, `journal.NewMulti` |
-  | `app.SQLiteJournal`, `app.NewSQLiteJournal` | `sqlite.Journal`, `sqlite.New` (in `journal/sqlite`) |
-  | `app.TaskQueue`, `app.NewFileQueue`, `app.NewInMemoryQueue` | `scheduler.Queue`, … (in `internal/scheduler`) |
-
-  `app/` goes from about 4,800 lines to 2,600. `StepSpec.ForEach` and `StepSpec.FromAll` are now
-  `manifest.Sources`; build one with `manifest.One("step")`.
 
 ### Fixed
 
@@ -830,7 +845,9 @@ A published version cannot be withdrawn from the module proxy, only marked.
 
 Use `0.1.2` or later.
 
-[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Federicoand98/mani/releases/tag/v0.3.0
+[0.2.0]: https://github.com/Federicoand98/mani/releases/tag/v0.2.0
 [0.1.5]: https://github.com/Federicoand98/mani/releases/tag/v0.1.5
 [0.1.4]: https://github.com/Federicoand98/mani/releases/tag/v0.1.4
 [0.1.3]: https://github.com/Federicoand98/mani/releases/tag/v0.1.3

@@ -4,6 +4,8 @@ Notes for the people who use mani, newest first. The full list of changes is in 
 
 ## Unreleased
 
+## 0.3.0
+
 - **A console in your browser.** Run `mani web`, or double-click `mani.exe` on Windows, and it
   opens in the browser with nothing to install: connect your model providers, chat, and manage
   your agents from one place.
