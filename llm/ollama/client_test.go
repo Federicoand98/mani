@@ -150,24 +150,28 @@ func TestMapToolsToOllama_SingleTool(t *testing.T) {
 		t.Fatalf("atteso 1 tool, ottenuto %d", len(got))
 	}
 	ot := got[0]
+	params, ok := ot.Function.Parameters.(ollamaParameters)
+	if !ok {
+		t.Fatalf("parameters: want ollamaParameters, got %T", ot.Function.Parameters)
+	}
 	if ot.Type != "function" {
 		t.Errorf("type atteso 'function', ottenuto %q", ot.Type)
 	}
 	if ot.Function.Name != "read_file" {
 		t.Errorf("name atteso 'read_file', ottenuto %q", ot.Function.Name)
 	}
-	if ot.Function.Parameters.Type != "object" {
-		t.Errorf("parameters.type atteso 'object', ottenuto %q", ot.Function.Parameters.Type)
+	if params.Type != "object" {
+		t.Errorf("parameters.type atteso 'object', ottenuto %q", params.Type)
 	}
-	prop, ok := ot.Function.Parameters.Properties["path"]
+	prop, ok := params.Properties["path"]
 	if !ok {
 		t.Fatal("proprietà 'path' non trovata")
 	}
 	if prop.Type != "string" {
 		t.Errorf("tipo proprietà 'path' atteso 'string', ottenuto %q", prop.Type)
 	}
-	if len(ot.Function.Parameters.Required) != 1 || ot.Function.Parameters.Required[0] != "path" {
-		t.Errorf("required atteso [path], ottenuto %v", ot.Function.Parameters.Required)
+	if len(params.Required) != 1 || params.Required[0] != "path" {
+		t.Errorf("required atteso [path], ottenuto %v", params.Required)
 	}
 }
 
@@ -229,8 +233,10 @@ func TestMapOllamaResponseToLLM_ToolUse(t *testing.T) {
 	if tub.Name != "read_file" {
 		t.Errorf("nome atteso 'read_file', ottenuto %q", tub.Name)
 	}
-	if tub.ID != "call_0" {
-		t.Errorf("ID atteso 'call_0', ottenuto %q", tub.ID)
+	// A later reply of the same conversation must not reuse the id.
+	again := mapOllamaResponseToLLM(resp).Content[0].(core.ToolUseBlock)
+	if tub.ID == "" || tub.ID == again.ID {
+		t.Errorf("IDs of two replies = %q and %q, want them set and different", tub.ID, again.ID)
 	}
 	if tub.Input["path"] != "main.go" {
 		t.Errorf("input path atteso 'main.go', ottenuto %v", tub.Input["path"])

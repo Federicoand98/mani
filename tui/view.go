@@ -19,15 +19,19 @@ func (m Model) View() string {
 		p := m.pending
 		b.WriteString(toolStyle.Render(fmt.Sprintf("[tool: %s]\n", p.ToolName)))
 
+		shown := ""
 		if cmd, ok := p.Input["command"].(string); ok {
+			shown = cmd
 			b.WriteString(cyanStyle.Render("$ " + cmd))
 			b.WriteString("\n")
 		} else if path, ok := p.Input["path"].(string); ok {
+			shown = path
 			b.WriteString(cyanStyle.Render("path: " + path))
 			b.WriteString("\n")
 		}
 
-		if p.Preview != "" {
+		// The preview of a bash or read ask is the command or path printed above.
+		if p.Preview != "" && p.Preview != shown {
 			b.WriteString("\n")
 			b.WriteString(renderDiffColored(p.Preview))
 			b.WriteString("\n")

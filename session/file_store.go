@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/Federicoand98/mani/internal/sharedfile"
 )
 
 // adapter su disco
@@ -38,11 +40,11 @@ func (f *FileStore) Save(s *Session) error {
 		return fmt.Errorf("failed to write session file: %w", err)
 	}
 
-	return os.Rename(tmp, f.path(s.ID))
+	return sharedfile.Replace(tmp, f.path(s.ID))
 }
 
 func (f *FileStore) Load(id string) (*Session, error) {
-	data, err := os.ReadFile(f.path(id))
+	data, err := sharedfile.Read(f.path(id))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read session file: %w", err)
 	}
@@ -73,7 +75,7 @@ func (f *FileStore) List() ([]Meta, error) {
 			continue
 		}
 
-		out = append(out, Meta{ID: s.ID, Title: s.Title, Model: s.Model, UpdatedAt: s.UpdatedAt})
+		out = append(out, Meta{ID: s.ID, Title: s.Title, Model: s.Model, Provider: s.Provider, Agent: s.Agent, UpdatedAt: s.UpdatedAt})
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
@@ -81,5 +83,5 @@ func (f *FileStore) List() ([]Meta, error) {
 }
 
 func (f *FileStore) Delete(id string) error {
-	return os.Remove(f.path(id))
+	return sharedfile.Remove(f.path(id))
 }

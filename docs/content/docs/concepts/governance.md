@@ -53,8 +53,12 @@ Permissions are per tool. Rules look at the arguments:
 policy:
   rules:
     - { tool: bash, pattern: 'rm\s+-rf', action: deny, label: "recursive delete" }
-    - { tool: read, pattern: '\.env$',   action: deny, label: "secrets" }
+    - { tool: read, pattern: '\.env\b',  action: deny, label: "secrets" }
 ```
+
+The pattern is matched against the arguments written as JSON, such as `{"path":"config/.env"}`.
+`^` and `$` are the ends of that text, not of the path or the command, so do not anchor a value with
+them. Quotes and backslashes are escaped, and `<`, `>`, `&` appear as `\u003c`, `\u003e`, `\u0026`.
 
 A rule matches before the call happens, so a denied pattern never runs. The `label` is what the
 journal records, which turns a blocked call into something you can count: *the nightly agent
@@ -81,6 +85,17 @@ These are per run. When one is reached the run stops and the journal records whi
 the difference between a loop that costs a few cents and a loop that runs until morning.
 
 A flow adds one more, `limits.tokens`, which caps a whole pipeline across every run of every step.
+
+## Delegation: the strictest wins
+
+An agent that calls another does not lend it more than it has been given. The policies of the whole
+chain apply to every call: any `deny` denies, otherwise any `ask` makes one request, and the rules,
+redaction and network lists of every caller hold for the agent it calls. Tokens and tool calls count
+in the limits of each of them.
+
+The one thing a caller grants is by naming: an agent cited in `capabilities.subagents` may use a
+tool the caller does not have, if no policy in the chain says otherwise. The
+[delegation guide](../../guides/delegation/) has the full table.
 
 ## Why this lives in the runtime
 

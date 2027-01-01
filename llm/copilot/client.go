@@ -83,10 +83,8 @@ func (tp *tokenProvider) token(ctx context.Context) (string, error) {
 	tp.cred.ExpiresAt = time.Unix(tr.ExpiresAt, 0)
 
 	// ripersisti in auth.json (best effort)
-	if auth, err := config.LoadAuth(); err == nil {
-		auth.Set("copilot", tp.cred)
-		_ = config.SaveAuth(auth)
-	}
+	cred := tp.cred
+	_ = config.UpdateAuth(func(a *config.Auth) { a.Set("copilot", cred) })
 
 	return tp.cred.Access, nil
 }

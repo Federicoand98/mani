@@ -7,8 +7,9 @@ weight: 2
 Goal: an agent that starts by itself, on a timer or when something calls it, and that does not
 lose work if the process dies.
 
-Prerequisites: a manifest that runs headless, and a policy written with `allow` and `deny` rather
-than `ask`. Nobody is there to answer a prompt.
+Prerequisites: a manifest that runs headless. Under `mani run`, write the policy with `allow` and
+`deny` rather than `ask`: nobody is there to decide. Under `mani web`, an `ask` waits for you in
+Approvals (see below).
 
 ## Declare the triggers
 
@@ -69,6 +70,29 @@ A trigger starts with fresh memory by default: every firing is independent. Add
 `memory: persistent` and the trigger remembers its previous runs, which is what you want for
 "tell me what changed since last time" and wrong for anything else.
 
+That memory is the conversation of the trigger's earlier runs, kept in the process: it is lost when
+mani restarts, and it grows with every run. For an agent that must not repeat itself across
+restarts, use notes:
+
+```yaml
+context:
+  notes:
+    enabled: true
+    path: notes/watchdog
+```
+
+The agent writes what is worth remembering in Markdown files, and finds the index of them at the
+next run, whichever trigger starts it. Say in the prompt what to write down, for example "report only what is not in your
+notes yet, then note it".
+
+| Use | When |
+|---|---|
+| `context.notes` | what was already reported, decisions, facts that must survive a restart |
+| `memory: persistent` | a trigger that continues its own conversation while mani stays up |
+
+Notes come back to the model as data, but what an agent copied into them from outside can still
+influence it: see the [limits of notes](../../reference/manifest/#contextnotes).
+
 ## Webhooks
 
 Every webhook trigger shares one listener on `addr`, and gets its own route from `path` (default
@@ -111,6 +135,25 @@ the next start picks it up, which is what makes an unattended agent survive a re
 
 `concurrency` is how many queued tasks run at once, `max_pending` is how long the queue may get,
 and `retry` controls what happens to a task that fails.
+
+## Run them from the console
+
+`mani web` starts the triggers of every agent in its folder while it is open, so you do not need
+a separate `mani run` per agent. A webhook needs its token there: `mani web` has no
+`--insecure`. Only one mani process runs an agent's triggers at a time: a
+second `mani run` on the same manifest exits with the PID of the first, and the console shows the
+agent as locked. Two agents cannot share one `scheduler.path` either.
+
+In the console an `ask` is no longer a dead end. The run waits in Approvals until you allow or deny
+the call, or until `approval_timeout` passes:
+
+```yaml
+run:
+  approval_timeout: 15m   # default 1h; then the call is denied as expired
+```
+
+`mani run` has nobody to ask, so there an `ask` is still denied at once. See
+[`mani web`](../../reference/cli/#triggers-and-approvals) for Schedules, Pause and Run now.
 
 ## Check what happened while you were away
 

@@ -1,0 +1,33 @@
+# One agent that calls two others, each with a manifest of its own. Needs reviewer.yaml
+# and scribe.yaml next to it. From the folder to review:
+#   mani run --config lead.yaml --task "Review the Go files in src and write the result to review.md"
+
+identity:
+  name: review-lead
+  description: "Has files reviewed and the result written down"
+  provider: ollama
+  model: qwen3.5:9b
+  prompt: |
+    You coordinate a review. Find the files, delegate the review of them to
+    reviewer, then delegate writing the report to scribe. A subagent sees
+    nothing of this conversation: put paths and findings in its task.
+
+capabilities:
+  tools: [glob, delegate]
+  subagents:
+    - agent: ./reviewer.yaml      # name and description come from the file
+    - agent: ./scribe.yaml        # it may write, although this agent cannot
+      description: "writes a report to a file; give it the path and the findings"
+
+policy:
+  rules:                          # these hold for the agents it calls too
+    - { tool: read, pattern: '\.env\b', action: deny, label: "secrets" }
+
+limits:
+  max_tokens: 100000              # what reviewer and scribe use counts here too
+  max_duration: 10m
+
+observability:
+  journal:
+    enabled: true
+    path: ./runs                  # one run, with the calls of all three agents

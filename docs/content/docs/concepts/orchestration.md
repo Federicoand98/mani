@@ -39,8 +39,12 @@ capabilities:
 
 The model decides when to delegate. The subagent starts with **empty memory** and returns only
 its final answer, so a long exploration costs the parent one tool result instead of fifty
-messages. Its own policy applies: a read-only researcher stays read-only even when the parent can
-write.
+messages. With a `tools` list it has only those: a read-only researcher stays read-only even when
+the parent can write.
+
+A subagent can also be another manifest, `- agent: ./reviewer.yaml`, with its own model, workspace,
+policy and limits. The strictest permission of the chain applies, so delegating never gets around a
+`deny`. The [delegation guide](../../guides/delegation/) builds one.
 
 Use it when the work needs judgement that you cannot script, and when the sub-task's transcript
 is noise for the caller.
@@ -102,9 +106,11 @@ Resuming follows make's rule: a record newer than what it was made from is not m
 finished flow rerun calls no model; one new input costs one new run; a step that produces
 identical output leaves everything downstream alone.
 
-A flow is deliberately not a graph framework. No shared mutable state, no cycles, no conditional
-edges. Where the branch depends on judgement, use an agent; where the shape is known in advance,
-use a flow.
+A flow is deliberately not a graph framework. No shared mutable state, no cycles, no expressions.
+It can still branch and join: `where: { confidence: low }` sends only some records down a step,
+and `from_all: [a, b]` brings two branches back together. The filter tests a value an agent
+declared in its schema, so the judgement of which branch a record takes stays with the agent, and
+the flow only routes.
 
 ## Choosing
 

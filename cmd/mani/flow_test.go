@@ -69,6 +69,33 @@ func flowScript(args []string) int {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom from the script")
 		return 3
+
+	case "echo": // one record whose task is the arguments: shows what a parameter became
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"id": "echo", "task": strings.Join(args[1:], " ")})
+		return 0
+
+	case "passthrough": // stdin to stdout, unchanged: shows what a step received
+		_, _ = io.Copy(os.Stdout, os.Stdin)
+		return 0
+
+	case "sources": // one record listing what arrived, as from/id: shows a fan-in
+		var got []string
+		sc := bufio.NewScanner(os.Stdin)
+		sc.Buffer(make([]byte, 0, 64*1024), 8<<20)
+		for sc.Scan() {
+			var rec struct {
+				ID   string `json:"id"`
+				From string `json:"from"`
+				Task any    `json:"task"`
+			}
+			if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			got = append(got, fmt.Sprintf("%s/%s=%v", rec.From, rec.ID, rec.Task))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"id": "all", "task": got})
+		return 0
 	}
 	fmt.Fprintf(os.Stderr, "flowScript: unknown script %q\n", args[0])
 	return 2
@@ -88,8 +115,17 @@ type fakeLLM struct {
 	inFlight, maxInFlight atomic.Int64
 	delay                 time.Duration
 	failing               atomic.Bool
-	fail                  func(task string) bool           // HTTP 500 when failing is set and this returns true
-	reply                 func(task string) map[string]any // respond arguments; the default labels the task
+	fail                  func(task string) bool               // HTTP 500 when failing is set and this returns true
+	reply                 func(task string) map[string]any     // respond arguments; the default labels the task
+	message               func(req fakeRequest) map[string]any // the whole assistant message, instead of a respond call
+}
+
+type fakeRequest struct {
+	Model    string `json:"model"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
 }
 
 func newFakeLLM(t *testing.T) *fakeLLM {
@@ -116,12 +152,7 @@ func (f *fakeLLM) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	time.Sleep(f.delay)
 
-	var req struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content string `json:"content"`
-		} `json:"messages"`
-	}
+	var req fakeRequest
 	raw, _ := io.ReadAll(r.Body)
 	_ = json.Unmarshal(raw, &req)
 	task := ""
@@ -147,6 +178,9 @@ func (f *fakeLLM) serve(w http.ResponseWriter, r *http.Request) {
 	msg := map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{
 		{"function": map[string]any{"name": "respond", "arguments": args}},
 	}}
+	if f.message != nil {
+		msg = f.message(req)
+	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"message": msg, "done": true, "done_reason": "stop",
@@ -742,5 +776,60 @@ func TestValidate_BrokenFlowIsAUsageError(t *testing.T) {
 	res := runMani(t, t.TempDir(), "validate", "--config", filepath.Join(dir, "f.flow.yaml"))
 	if res.code != exitUsage || !strings.Contains(res.stderr, "which comes later") {
 		t.Errorf("exit %d, stderr %q", res.code, res.stderr)
+	}
+}
+
+// Records run in parallel, so their agents read the notes and do not write them (M9-14).
+func TestNotes_AreReadOnlyInBatchAndFlow(t *testing.T) {
+	for name, args := range map[string][]string{
+		"batch": {"batch", "--config", "agent.yaml"},
+		"flow":  {"run", "--config", "f.flow.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			llm := newFakeLLM(t)
+			llm.message = func(req fakeRequest) map[string]any {
+				call := map[string]any{"name": "notes_write", "arguments": map[string]any{"name": "NOTES.md", "action": "replace", "content": "new"}}
+				if req.Messages[len(req.Messages)-1].Role == "tool" {
+					call = map[string]any{"name": "respond", "arguments": map[string]any{"label": "ok"}}
+				}
+				return map[string]any{"role": "assistant", "content": "", "tool_calls": []map[string]any{{"function": call}}}
+			}
+			notes := t.TempDir()
+			index := filepath.Join(notes, "NOTES.md")
+			if err := os.WriteFile(index, []byte("seen before"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			agent := strings.Replace(fmt.Sprintf(schemaManifest, filepath.Join(t.TempDir(), "runs")),
+				"  inject: false\n", "  inject: false\n  notes: { enabled: true, path: '"+notes+"' }\n", 1)
+			dir := project(t, map[string]string{"agent.yaml": agent, "in.jsonl": `{"id":"a","task":"one"}`, "f.flow.yaml": `
+flow: noted
+about: "an agent with notes"
+input: "one task per line"
+steps:
+  - step: label
+    does: "labels"
+    agent: agent.yaml
+    for_each: input
+result: label
+`})
+			args[2] = filepath.Join(dir, args[2])
+			if res := runMani(t, cliHome(t, llm.srv.URL), append(args, "--in", filepath.Join(dir, "in.jsonl"))...); res.code != 0 {
+				t.Fatalf("exit %d\n%s", res.code, res.stderr)
+			}
+
+			var last fakeRequest
+			if err := json.Unmarshal([]byte(llm.lastBody()), &last); err != nil || len(last.Messages) < 2 {
+				t.Fatalf("last request = %s, %v", llm.lastBody(), err)
+			}
+			if got := last.Messages[0].Content; !strings.Contains(got, "seen before") {
+				t.Errorf("the index is not in the system message:\n%s", got)
+			}
+			if got := last.Messages[len(last.Messages)-1].Content; !strings.Contains(got, "read-only") {
+				t.Errorf("notes_write = %q, want an error that says read-only", got)
+			}
+			if got, err := os.ReadFile(index); string(got) != "seen before" || err != nil {
+				t.Errorf("the index is now %q, %v", got, err)
+			}
+		})
 	}
 }

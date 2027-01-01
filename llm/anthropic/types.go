@@ -35,9 +35,9 @@ type antSource struct {
 }
 
 type antTool struct {
-	Name        string        `json:"name"`
-	Description string        `json:"description"`
-	InputSchema antToolSchema `json:"input_schema"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	InputSchema any    `json:"input_schema"` // antToolSchema, or the raw JSON Schema
 }
 
 type antToolSchema struct {

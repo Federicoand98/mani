@@ -19,6 +19,7 @@ func ToDefinition(t Tool) core.ToolDefinition {
 			Type:       schema.InputSchema.Type,
 			Properties: props,
 			Required:   schema.InputSchema.Required,
+			Raw:        schema.InputSchema.Raw,
 		},
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/manifest"
 	"github.com/Federicoand98/mani/tool"
 	"github.com/Federicoand98/mani/tool/bash"
 	"github.com/Federicoand98/mani/tool/fetch"
@@ -13,11 +14,14 @@ import (
 
 // ToolDeps: dependencies for a tool that needs to be passed to the tool's constructor
 type ToolDeps struct {
-	Workspace   string
-	Runtime     *Runtime
-	Subagents   []SubagentSpec
-	Depth       int
-	HostAllowed func(host string) bool
+	Workspace string
+	Runtime   *Runtime
+	Subagents []manifest.SubagentSpec
+	// GenericSubagent lets delegate run without a name even when there are
+	// Subagents: they come from the host, not from the manifest.
+	GenericSubagent bool
+	Depth           int
+	HostAllowed     func(host string) bool
 }
 
 // ToolConstructor: build a tool from the given dependencies
@@ -42,21 +46,8 @@ var toolContructors = map[string]ToolConstructor{
 			return nil, fmt.Errorf("[tool_catalog]: runtime is not available")
 		}
 
-		depth := deps.Depth
-		if depth <= 0 {
-			depth = 5
-		}
-
-		if len(deps.Subagents) == 0 {
-			return newDelegateTool(deps.Runtime, depth), nil
-		}
-
-		names := make([]string, 0, len(deps.Subagents))
-		for _, sa := range deps.Subagents {
-			names = append(names, sa.Name)
-		}
-
-		return newNamedDelegateTool(deps.Runtime, depth, names), nil
+		return buildDelegateTool(deps.Runtime, subagentDepth(deps.Depth), deps.Subagents,
+			deps.GenericSubagent || len(deps.Subagents) == 0), nil
 	},
 	"fetch": func(deps ToolDeps) (tool.Tool, error) {
 		var opts []fetch.Option
@@ -67,9 +58,12 @@ var toolContructors = map[string]ToolConstructor{
 	},
 }
 
-// RegisterToolConstructor registers a tool constructor for the given name
+// RegisterToolConstructor registers a tool constructor for the given name, and
+// makes the name valid in a manifest: a tool a program adds to the catalog is
+// one its manifests may declare.
 func RegisterToolConstructor(name string, c ToolConstructor) {
 	toolContructors[name] = c
+	manifest.RegisterBuiltinTool(name)
 }
 
 func buildTool(name string, deps ToolDeps) (tool.Tool, error) {
@@ -80,12 +74,12 @@ func buildTool(name string, deps ToolDeps) (tool.Tool, error) {
 	return c(deps)
 }
 
-func buildToolRef(ref ToolRef, deps ToolDeps) (tool.Tool, error) {
-	if !ref.isSubprocess() {
+func buildToolRef(ref manifest.ToolRef, deps ToolDeps) (tool.Tool, error) {
+	if !ref.IsSubprocess() {
 		return buildTool(ref.Name, deps)
 	}
 
-	risk := ref.Risk.toCore()
+	risk := ref.Risk.Core()
 	if ref.Risk == "" {
 		risk = core.RiskExecute
 	}
@@ -97,9 +91,4 @@ func buildToolRef(ref ToolRef, deps ToolDeps) (tool.Tool, error) {
 	}
 
 	return subprocess.New(ref.Name, ref.Desc, ref.Command, ref.Args, ref.Env, schema, risk, deps.Workspace), nil
-}
-
-func knownTool(name string) bool {
-	_, ok := toolContructors[name]
-	return ok
 }

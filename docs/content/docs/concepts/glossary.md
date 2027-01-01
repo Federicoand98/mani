@@ -15,6 +15,15 @@ commands, and each may only read the steps above it. See [reference](../../refer
 
 **Step** — one stage of a flow. Either `agent:` (a manifest) or `run:` (a command).
 
+**Parameter** — a value a flow declares under `params:` and receives with `--set`, referenced as
+`${params.name}`. The state directory remembers the values it was built with.
+
+**Filter** — a step's `where:`: only the records whose fields equal the listed values go through.
+Equality only, checked against the upstream agent's schema.
+
+**Join** — a step that reads several steps with `from_all: [a, b]`. Its records carry `from`, the
+step they came from.
+
 **Run** — one execution of one task. The unit mani records, counts and limits. In a flow, each
 record of each step is its own run.
 
@@ -31,11 +40,18 @@ of a run. In a batch or a flow, a record is the JSON object that travels between
 **Provenance** — the `run` object attached to a result: run id, source, provider, model, manifest,
 timestamps and tokens. Always present in batch and flow records, and in `mani run --provenance`.
 
+**Credential** — what lets mani in somewhere: an API key or an OAuth token, kept in `auth.json`
+for a provider, or for a hosted MCP server under its `url`.
+
+**Secret** — a named value in `auth.json` that a `${VAR}` in a manifest falls back to when the
+environment does not define that name. The environment always wins.
+
 **Source** — where a run came from: `cli`, `tui`, `server`, `mcp`, `batch`, `flow`, or
 `trigger:<name>`.
 
-**Subagent** — a named delegate declared in `capabilities.subagents` and reached through the
-`delegate` tool. Starts with empty memory, returns only its final answer.
+**Subagent** — a named delegate declared in `capabilities.subagents`, written there or cited as
+another manifest, and reached through the `delegate` tool. Starts with empty memory, returns only
+its final answer.
 
 **Tool** — something the model can call. Built-in (`read`, `bash`, `fetch`, …), from an MCP
 server, or an external process declared in the manifest.

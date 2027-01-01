@@ -24,7 +24,7 @@ func NewDeleteFileTool(workspaceRoot string) *DeleteFileTool {
 }
 
 func (t *DeleteFileTool) Name() string {
-	return "delete_file"
+	return "delete"
 }
 
 func (t *DeleteFileTool) Description() string {
@@ -55,24 +55,24 @@ func (t *DeleteFileTool) Schema() tool.ToolSchema {
 func (t *DeleteFileTool) Execute(ctx context.Context, input map[string]any) (string, error) {
 	path, ok := input["path"].(string)
 	if !ok {
-		return "", fmt.Errorf("delete_file: path must be a string")
+		return "", fmt.Errorf("delete: path must be a string")
 	}
 
 	abs, err := t.Workspace.Resolve(path)
 	if err != nil {
-		return "", fmt.Errorf("delete_file: %w", err)
+		return "", fmt.Errorf("delete: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("delete_file: context cancelled: %w", err)
+		return "", fmt.Errorf("delete: context cancelled: %w", err)
 	}
 
 	if err := os.Remove(abs); err != nil {
-		return "", fmt.Errorf("delete_file: %w", err)
+		return "", fmt.Errorf("delete: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("delete_file: context cancelled: %w", err)
+		return "", fmt.Errorf("delete: context cancelled: %w", err)
 	}
 
 	return fmt.Sprintf("File deleted successfully %s", path), nil

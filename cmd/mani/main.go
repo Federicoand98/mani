@@ -9,6 +9,7 @@ import (
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/config"
+	"github.com/Federicoand98/mani/manifest"
 )
 
 func main() {
@@ -16,10 +17,17 @@ func main() {
 	if err != nil {
 		fail(exitUsage, "config load", err)
 	}
+	manifest.LookupSecret = config.LookupSecret
 
 	arg := ""
+	args := []string{}
 	if len(os.Args) > 1 {
-		arg = os.Args[1]
+		arg, args = os.Args[1], os.Args[2:]
+	}
+	// a double-clicked mani.exe has no terminal for the TUI: open the console
+	doubleClick := arg == "" && launchedByDoubleClick()
+	if doubleClick {
+		arg = "web"
 	}
 
 	switch arg {
@@ -42,7 +50,7 @@ func main() {
 	switch arg {
 	case "serve":
 		dest = "stderr"
-	case "run", "batch":
+	case "run", "batch", "web":
 		if hasFlag(os.Args, "verbose", "debug") {
 			dest = "stderr"
 		} else {
@@ -70,7 +78,12 @@ func main() {
 		os.Exit(exitUsage)
 	}
 
-	if err := cmd.run(ctx, os.Args[2:]); err != nil {
+	if err := cmd.run(ctx, args); err != nil {
+		if doubleClick {
+			fmt.Fprintf(os.Stderr, "mani %s: %v\n", cmd.name, err)
+			waitForEnter()
+			os.Exit(exitCodeFor(err))
+		}
 		fail(exitCodeFor(err), cmd.name, err)
 	}
 }

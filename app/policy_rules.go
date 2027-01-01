@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/manifest"
 )
 
 type denyRule struct {
@@ -22,7 +23,7 @@ type maskRule struct {
 	with string
 }
 
-func RegisterPolicyRules(rt *Runtime, spec PolicySpec) {
+func RegisterPolicyRules(rt *Runtime, spec manifest.PolicySpec) {
 	var deny []denyRule
 	for _, r := range spec.Rules {
 		if r.Action != "" && r.Action != "deny" {
@@ -40,62 +41,85 @@ func RegisterPolicyRules(rt *Runtime, spec PolicySpec) {
 		mask = append(mask, maskRule{re: regexp.MustCompile(m.Pattern), with: m.With})
 	}
 
+	rt.mask = mask
+
 	if len(deny) > 0 {
-		rt.OnPreToolUse(func(ctx context.Context, p *core.PreToolUsePayload) error {
+		denyHook := func(ctx context.Context, p *core.PreToolUsePayload) error {
 			in := serializeInput(p.Input)
 			for _, d := range deny {
-				if d.tool == p.ToolName && d.re.MatchString(in) {
+				named := d.tool == p.ToolName || d.tool == oldDeleteName && p.ToolName == "delete"
+				if named && d.re.MatchString(in) {
 					rt.recordGovernance(ctx, "deny", p.ToolName, d.label)
 					return fmt.Errorf("guardrail: command blocked (%s)", d.label)
 				}
 			}
 			return nil
-		})
+		}
+		rt.govern(phaseDecide, func(a *core.Agent) { a.Hooks().OnPreToolUse(denyHook) })
 	}
 
 	if len(mask) > 0 {
-		rt.OnPostToolUse(func(ctx context.Context, p *core.PostToolUsePayload) error {
+		maskHook := func(ctx context.Context, p *core.PostToolUsePayload) error {
 			masked := false
-			for _, m := range mask {
-				if m.re.MatchString(p.Result) {
-					p.Result = m.re.ReplaceAllString(p.Result, m.with)
-					masked = true
-				}
-			}
-
+			p.Result, masked = applyMask(mask, p.Result)
 			if masked {
 				rt.recordGovernance(ctx, "mask", p.ToolName, "")
 			}
 
 			return nil
-		})
+		}
+		rt.govern(phaseMask, func(a *core.Agent) { a.Hooks().OnPostToolUse(maskHook) })
 	}
 }
 
-func RegisterNetworkPolicy(rt *Runtime, spec NetworkSpec) {
+func applyMask(mask []maskRule, text string) (_ string, masked bool) {
+	for _, m := range mask {
+		if m.re.MatchString(text) {
+			text, masked = m.re.ReplaceAllString(text, m.with), true
+		}
+	}
+	return text, masked
+}
+
+// redact applies policy.redact, the callers' first, to a text that is not the
+// result of a tool: those have their hook.
+func (r *Runtime) redact(text string) string {
+	if r.caller != nil {
+		text = r.caller.redact(text)
+	}
+	text, _ = applyMask(r.mask, text)
+	return text
+}
+
+func RegisterNetworkPolicy(rt *Runtime, spec manifest.NetworkSpec) {
 	if len(spec.Allow) == 0 && len(spec.Deny) == 0 {
 		return
 	}
 
-	rt.agent.AddPreToolUseHook(func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
+	hook := func(ctx context.Context, toolName string, level core.RiskLevel, input map[string]any) error {
 		if level != core.RiskNetwork {
 			return nil
 		}
 
-		raw, _ := input["url"].(string)
-		if raw == "" {
-			return fmt.Errorf("[network policy]: tool %q has risk 'network' but no 'url' input to check", toolName)
-		}
+		// A hosted MCP server's tools reach only that server: check its host,
+		// whatever the input (it rarely has a url).
+		host, ok := rt.toolHost[toolName]
+		if !ok {
+			raw, _ := input["url"].(string)
+			if raw == "" {
+				return fmt.Errorf("[network policy]: tool %q has risk 'network' but no 'url' input to check", toolName)
+			}
 
-		u, err := url.Parse(raw)
-		if err != nil {
-			return fmt.Errorf("[network policy]: invalid url %q: %w", raw, err)
-		}
+			u, err := url.Parse(raw)
+			if err != nil {
+				return fmt.Errorf("[network policy]: invalid url %q: %w", raw, err)
+			}
 
-		host := strings.ToLower(u.Hostname())
+			host = strings.ToLower(u.Hostname())
+		}
 
 		for _, p := range spec.Deny {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return fmt.Errorf("[network policy]: host %q is denied", host)
 			}
 		}
@@ -105,13 +129,15 @@ func RegisterNetworkPolicy(rt *Runtime, spec NetworkSpec) {
 		}
 
 		for _, p := range spec.Allow {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return nil
 			}
 		}
 
 		return fmt.Errorf("[network policy]: host %q is not in policy.network.allow", host)
-	})
+	}
+	rt.networks = append(rt.networks, spec)
+	rt.govern(phaseNetwork, func(a *core.Agent) { a.AddPreToolUseHook(hook) })
 }
 
 func serializeInput(in map[string]any) string {
@@ -119,22 +145,35 @@ func serializeInput(in map[string]any) string {
 	return string(b)
 }
 
-func matchHost(pattern, host string) bool {
-	pattern = strings.ToLower(pattern)
-	if strings.HasPrefix(pattern, "*.") {
-		return strings.HasSuffix(host, pattern[1:])
+// hostAllowedFunc allows a host when every one of specs does.
+func hostAllowedFunc(specs []manifest.NetworkSpec) func(string) bool {
+	var checks []func(string) bool
+	for _, spec := range specs {
+		if f := networkAllows(spec); f != nil {
+			checks = append(checks, f)
+		}
 	}
-	return pattern == host
+	if len(checks) == 0 {
+		return nil
+	}
+	return func(host string) bool {
+		for _, ok := range checks {
+			if !ok(host) {
+				return false
+			}
+		}
+		return true
+	}
 }
 
-func hostAllowedFunc(spec NetworkSpec) func(string) bool {
+func networkAllows(spec manifest.NetworkSpec) func(string) bool {
 	if len(spec.Allow) == 0 && len(spec.Deny) == 0 {
 		return nil
 	}
 	return func(host string) bool {
 		host = strings.ToLower(host)
 		for _, p := range spec.Deny {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return false
 			}
 		}
@@ -142,7 +181,7 @@ func hostAllowedFunc(spec NetworkSpec) func(string) bool {
 			return true
 		}
 		for _, p := range spec.Allow {
-			if matchHost(p, host) {
+			if manifest.MatchHost(p, host) {
 				return true
 			}
 		}

@@ -90,9 +90,9 @@ func (a *Agent) Run(ctx context.Context, memory Memory, userInput string, em Emi
 		// HOOK: post llm call
 		post := &PostLLMCallPayload{Response: &resp}
 		if err := a.hooks.Fire(ctx, HookEvent{Type: HookPostLLMCall, Payload: post}); err != nil {
+			em.Usage(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 			return RunResult{}, fmt.Errorf("agent: post llm call hook: %w", err)
 		}
-
 		em.Usage(resp.Usage.InputTokens, resp.Usage.OutputTokens)
 
 		memory.Add(Message{Role: RoleAssistant, Content: resp.Content})
@@ -161,6 +161,15 @@ func (a *Agent) SetFinalTool(tool string) {
 	a.finalTool = tool
 }
 
+type toolUseKey struct{}
+
+// ToolUseID is the id of the call being handled, in the context of its hooks and
+// of its executor: calls to one tool may run together, and only the id tells them apart.
+func ToolUseID(ctx context.Context) string {
+	id, _ := ctx.Value(toolUseKey{}).(string)
+	return id
+}
+
 func (a *Agent) executeTools(ctx context.Context, memory Memory, blocks []ContentBlock, em Emitter) error {
 	type task struct {
 		idx      int
@@ -190,9 +199,11 @@ func (a *Agent) executeTools(ctx context.Context, memory Memory, blocks []Conten
 			continue
 		}
 
+		callCtx := context.WithValue(ctx, toolUseKey{}, call.ID)
+
 		// fase 1: HOOK pre_tool_use
 		pre := &PreToolUsePayload{ToolName: call.Name, Input: call.Input}
-		if err := a.hooks.Fire(ctx, HookEvent{Type: HookPreToolUse, Payload: pre}); err != nil {
+		if err := a.hooks.Fire(callCtx, HookEvent{Type: HookPreToolUse, Payload: pre}); err != nil {
 			results[i] = toolResult(call.ID, "hook blocked: "+err.Error(), true)
 			continue
 		}
@@ -201,7 +212,7 @@ func (a *Agent) executeTools(ctx context.Context, memory Memory, blocks []Conten
 
 		// fase 2: gate permesso (risk level check)
 		riskLevel := a.riskFor(call.Name)
-		if err := a.runPreToolUseHooks(ctx, call.Name, riskLevel, input); err != nil {
+		if err := a.runPreToolUseHooks(callCtx, call.Name, riskLevel, input); err != nil {
 			results[i] = toolResult(call.ID, "hook blocked: "+err.Error(), true)
 			continue
 		}
@@ -255,6 +266,7 @@ func (a *Agent) executeTools(ctx context.Context, memory Memory, blocks []Conten
 }
 
 func (a *Agent) runTool(ctx context.Context, call ToolUseBlock, executor ToolExecutor, input map[string]any, em Emitter) *Message {
+	ctx = context.WithValue(ctx, toolUseKey{}, call.ID)
 	em.ToolCall(call.Name, input)
 	result, execErr := executor.Execute(ctx, input)
 

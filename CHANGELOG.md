@@ -7,6 +7,435 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 While the version is `0.x`, breaking changes may land in any minor release.
 
+## [Unreleased]
+
+## [0.3.0] - 2027-01-01
+
+mani gets a console in the browser. `mani web` builds, tries, runs and schedules agents, shows what
+each run did and asks for the approvals it needs, with an assistant that delegates to your agents.
+Agents can keep notes from one run to the next, call each other and use hosted MCP servers. Flows
+gain parameters, filters and joins.
+
+Breaking, with the details under Changed:
+
+- `mani web` without `--dir` opens `~/mani`, not the current folder.
+- The tools of a hosted MCP server default to the `network` risk level, and its host must be on the
+  `policy.network.allow` list when there is one.
+- Library users: `app/` is split into packages, so import paths change.
+
+### Added
+
+- **Notes: an agent remembers from one run to the next.** `context.notes: { enabled: true, path: ... }`
+  gives it a folder of Markdown files, `notes/<agent>` by default, that survives a restart. The index,
+  `NOTES.md`, is in front of the model at every call, as data and not as instructions; `notes_read` and
+  `notes_write` open and change the files, under `policy.tools` and `policy.redact`, within fixed size
+  limits. In `mani batch` and in flows notes are read-only. The `monitor` template uses them to report
+  only what is new. For library users: `app.WithReadOnlyNotes` and the package `tool/notes`.
+- **A subagent can be another agent.** `subagents: [{ agent: ./reviewer.yaml }]` makes `delegate` run
+  that manifest with its own prompt, model, tools, workspace and limits; its name and description
+  come from the file when they are not written. The file is read at every delegation. A `deny` of any
+  caller holds for the agent it calls, whose own policy holds too, and the run stays in the caller's
+  journal. A call that several agents of the chain set to `ask` makes one request. An agent that the
+  caller's manifest does not list needs a request also to use a tool with a risk that the caller does
+  not have. An agent already running in the chain cannot be called again, and the strictest
+  `limits.subagent_depth` wins. For library users, `app.WithAgents` gives `app.Build` a source of
+  agents to offer beyond those in the manifest.
+- **In a console chat, agents see each other.** An agent with `delegate` can call every valid agent of
+  the folder, not only those its manifest cites, and a file added, renamed or removed counts from the
+  next message. Triggered runs still see only the cited ones.
+- **The console chat opens with the assistant.** New conversations have an agent included in mani: it
+  reads and searches the folder on its own, asks before anything riskier, and delegates to the agents
+  of the folder. Pick an agent or **Model only** in its place; earlier conversations do not change.
+  **Customize the assistant** writes `agents/assistant.yaml`, which answers instead of the included
+  one. A model that cannot use tools says so, with a switch to Model only.
+- **`@name` calls an agent for one message.** It sees the conversation and has its own permissions.
+- **Create an agent by asking for it.** `agent-builder`, included in mani, answers to `@agent-builder` or
+  to a delegation of the assistant: it proposes a manifest, mani checks it and sends its problems back to
+  the model. The chat shows a draft with what the manifest really declares: tools, permissions and
+  schedule. Every tool with a risk level starts from `ask` or `deny`. Only **Save** writes the file, in
+  `agents/`, and it never replaces one; **Open in the workbench** edits the draft first. For library
+  users, a source given to `app.WithAgents` that is also an `app.HostSource` gives a called agent its
+  tools and model, and `app.DelegationID` tells a tool which delegation it runs in.
+- **`mani web` has a Home and changes folder.** Without `--dir` it opens `~/mani`, created with `agents/`
+  the first time. The button with the folder's name opens Home, a recent folder or another one. One
+  folder is active at a time: leaving it interrupts its runs in progress and stops its scheduled agents,
+  after a dialog that says so, and they start again when you come back. A folder that does not open
+  leaves the current one active, and a browser tab left on the previous folder can no longer save.
+- **Delegations are visible.** The chat shows a card for each one, live and in saved conversations:
+  agent, task, status, tokens, tools used or denied, answer. Behind it are the `delegation` message
+  of the WebSocket, for `mani serve` too, and `app.EventDelegation`; `core.ToolUseID` tells a hook or
+  a tool which call it is handling. Approvals and the detail of a run name the agent that acts.
+- **Requests and journals say who acts.** When a subagent uses a tool, the permission request names it
+  and the agent that delegated to it: in the console, in the `agent` and `caller` fields of
+  `permission_request`, and in a parked approval. Its journal events carry the same two names, and
+  `mani runs show` prints them; older journals read as before. "Always" and "for this conversation"
+  now cover a tool for one agent, not for every agent with a tool of that name, and hold for its next
+  delegations too, until its manifest gives that name to
+  another command or server, or changes the workspace.
+- **Hosted MCP servers.** A `capabilities.mcp` entry with `url` speaks Streamable HTTP, falling
+  back to HTTP+SSE when the server answers 400, 404 or 405; the log (`--verbose`) says which transport was used.
+  `headers:` sends a map of headers (values may use `${VAR}`) to the server's host only; `tools:`
+  registers only the listed tools, and a name the server lacks stops the agent at start; `risk:`
+  sets the risk level of the server's tools. A forgotten session or a refused connection before the
+  call is sent reconnects once and repeats the call; an error after the call was sent is never
+  repeated. A `structuredContent` result reaches the model as JSON when the tool returns no text.
+- **OAuth for hosted MCP servers.** A server that answers 401 uses the `oauth` Credential in
+  `auth.json` under `mcp`, keyed by its `url`; mani renews an expired token with the refresh token
+  and saves it. The client comes from Dynamic Client Registration, or from a client registered by
+  hand and saved under the same key. A run never opens a browser: with no token, or a refresh the
+  auth server refuses, the agent stops at start with `needs sign-in`, and `GET /api/agents` and `GET /api/schedules` say so in `needsSignIn`.
+- **Secrets.** `${VAR}` in a manifest looks in the environment first, then in the `secrets` map of
+  `auth.json`, so an agent started from `mani web` finds a token no shell exported.
+- **`capabilities.mcp` is validated,** each problem with its line: `name` required and unique,
+  exactly one of `command` and `url`, `url` http(s), `headers` only with `url`, `args` only with
+  `command`, `risk` in the enum, no empty name in `tools`.
+- **MCP servers in the console.** The workbench's Tools - MCP tab sets a server local or remote,
+  its headers and risk level, and **Test connection** lists the server's tools with checkboxes that
+  write `tools:`. A server that wants OAuth shows **Connect** (`POST /api/mcp/test`,
+  `/api/mcp/connect`, callback on `/oauth/callback`). **Settings - Secrets** sets, replaces and
+  removes Secrets (`/api/secrets`); a value never leaves the server. Home, Schedules and Agents say
+  which agent cannot start, or needs sign-in, and why.
+- **A trigger daemon that cannot start retries with the queue backoff** (`run.scheduler.retry.backoff`,
+  doubling, capped) instead of every two seconds; Schedules keeps the error meanwhile.
+
+- **Double-click `mani.exe` on Windows.** Launched from Explorer, with no arguments, mani opens
+  `mani web` on `~/mani` instead of the TUI; an error keeps the window open until
+  Enter. From a terminal, `mani` is still the TUI.
+- **`run.approval_timeout`.** How long a triggered run waits for a decision on an `ask` before the
+  call is denied as expired (default `1h`).
+
+- **Unattended approvals (library).** `app.Approvals` parks an `ask` of a triggered run in
+  `.mani/approvals/` until it is decided (`Decide`, once) or expires; a request left by a stopped
+  process expires with origin `restart` and its task goes to `failed/`, so tools never run twice.
+  `BuildDaemon` takes it with `WithApprovals`; without it the daemon still denies as unattended.
+  `EvPermission` records where the Decision came from (`web`, `timeout`, `restart`, `unattended`).
+
+- **One trigger daemon per agent.** `mani run` takes a lock in `.mani/locks/` next to the manifest
+  before starting the daemon: a second process on the same agent exits with the first one's PID.
+  A durable queue (`run.scheduler.path`) is locked too, so two agents cannot share it. A daemon
+  that loses its lock stops, and `mani run` exits `1`.
+
+- **Triggers run in `mani web`.** The console starts the trigger daemon of every agent of its
+  folder with `run.triggers`, under the same per-agent lock as `mani run`; an `ask` of a triggered
+  run waits in `.mani/approvals/` for a Decision instead of being denied. Saving the manifest, or
+  the provider settings, replaces the daemon after the task in flight finishes. Triggered runs
+  are in the journal, not among the conversations. A relative `run.scheduler.path` counts from
+  the console folder.
+
+- **Schedules and Approvals in the console.** Schedules is one table, a row per trigger grouped
+  by agent: when it starts, its task, next and last start, the agent's last run, and a "N failed"
+  signal from a durable queue. Pause/Resume is per agent (saved in `.mani/schedules.json`, the
+  manifest is untouched), Run now per trigger. **New schedule** adds a trigger from a dialog and
+  the bin removes one, both editing `run.triggers` in place with the version check, comments kept. Approvals shows the waiting
+  `ask` requests of triggered runs with a countdown, Allow and Deny for that call only, and a link
+  to edit the policy; a waiting count sits on the sidebar and in the tab title. Home opens with
+  "Waiting for you" and "Next starts". A run's detail says when a call was decided in Approvals.
+
+- **Daemon introspection.** `Daemon.Triggers` reports each trigger's next and last start and the
+  webhook's listen error; `RunNow` enqueues a task with source `manual`; `Drain` stops firing and
+  claiming and lets the task in flight finish; `QueueStats` counts pending, running and failed
+  tasks (new `Stats` on the Task Queue port).
+
+- **Agent creation workbench.** A resizable configuration/trial split replaces the seven-step
+  wizard. Instructions have Markdown source and preview; tool access uses Allow/Ask/Deny
+  segments, with less-used fields under Advanced options. Provider and model both use dropdowns;
+  model choices refresh for the selected provider without discarding existing unlisted values.
+  Templates, imports, draft restoration
+  and precise YAML edits remain intact. The YAML tab is an editable CodeMirror panel, and a
+  problem leads to its line. Trials still run real tools with inline approvals;
+  changed settings require an explicit fresh trial instead of replaying actions.
+  Workspace Browse uses an authenticated OS-native directory dialog and returns the absolute
+  selected path, including outside the console folder. Manifest destinations remain confined
+  to the console folder. Linux requires zenity or kdialog and a desktop session; unsupported
+  environments report an error and keep manual path entry available.
+
+- **Managed chat context.** Provider/model limits can be discovered or configured manually.
+  Input and shared-context ceilings are distinct, with a configurable output reserve (4,096
+  tokens by default). Console and terminal model-only chats summarize older complete turns at
+  80% of the effective input budget, keeping recent turns intact and preserving stored history.
+  Summary checkpoints survive restarts; summary calls count toward consumption and budgets.
+  Manifests opt in with `context.compaction.mode: summary` and `keep_turns`; legacy `keep`
+  retains its message-count meaning. Recognized overflows get one smaller request, never a
+  restarted turn or repeated tool effects.
+
+- **Flow parameters.** A flow declares `params:` and references them as `${params.name}` in any
+  value; `mani run --set name=value` fills them, a `default` covers the rest.
+
+  ```yaml
+  params:
+    busta: "The busta to rebuild"
+    since: { about: "Earliest year to keep", default: "1490" }
+  ```
+
+  A required parameter with no value stops the run before anything starts, naming it and its
+  description. `${params.x}` for an undeclared name is a load error with its line, and so is
+  `--set x=…`: a typo is never ignored. `mani validate` lists the parameters, their values and
+  where each came from, and still shows a flow whose required parameters are not set.
+
+  **A state directory belongs to its parameters.** The first run with `--out` writes
+  `<out>/.params.json`, and a later run with a different value — a different `--set`, or a
+  default changed in the file — is refused. Without it, rerunning busta 13 in the directory of
+  busta 12 found every step "already done" and handed back busta 12's records.
+
+- **Filters on a step: `where:`.** `where: { confidence: low }` keeps only the records whose
+  payload has those field values. Equality only — no comparisons, no `or`, no expressions: a
+  threshold comes from the agent upstream declaring a band in its schema, so the judgement stays
+  with the agent and the flow only routes.
+
+  When the step it reads is an agent with an `output.schema`, the filter is checked at load time
+  — a misspelt field, a value outside the enum or a type mismatch is an error with its line,
+  instead of a flow that filters out everything and succeeds. A record left out is not pending:
+  it is not run, not retried, and not a failure. A record that stops matching has its old result
+  removed from the step's directory, and a whole-step run behind a filter reruns when any upstream
+  record changes, kept or not.
+
+- **Joins: `from_all: [a, b]`.** A step can read several steps; every record arrives with a
+  `from` field naming the step it came from, so the same id in two sources stays two records. A
+  join reruns when any of its sources changes. `for_each` over a list, and `where` on a join, are
+  refused with a message saying what to write instead.
+
+- `journal/journaltest` is public: the contract every `journal.Journal` adapter must pass, so an
+  adapter written outside this repository can run the same checks. It now also covers
+  `journal.Multi`, the fan-out the runtime actually uses, which no test covered before.
+
+- **`mani web`, a console in the browser (first milestone).** One command opens the browser on
+  the agents' folder: today it connects model providers and sets the theme; chat, agents, runs and
+  flows follow in later releases. It is served by the mani binary itself, with nothing to install
+  and no database: everything it shows lives in the files mani already uses.
+
+  ```bash
+  mani web                 # ~/mani, http://127.0.0.1:7878, opens the browser
+  mani web --dir ~/agents --no-open
+  ```
+
+  It listens on loopback only and refuses any other address. Each start prints a one-time link;
+  opening it gives the browser a session cookie and the link stops working, so it is harmless in
+  the shell history. Requests carrying a foreign `Host` (DNS rebinding) or another `Origin` are
+  refused.
+
+  The **Providers** page starts empty and adds Ollama, OpenAI, Anthropic, OpenRouter or GitHub
+  Copilot: a provider is tested before it is saved, and a refusal is reported in the provider's
+  words with nothing saved and no other provider tried in its place. Keys go to `auth.json`, as
+  with `/login` in the TUI. A provider added from the browser is marked `"enabled": true` in
+  `config.json`; existing files read as before, with every provider not enabled, so the page
+  opens empty even for a TUI user with Ollama configured.
+
+  `go install` builds mani without the console, because the frontend is compiled by `make web`
+  and the release pipeline: `mani web` then shows a page saying so, and the API still answers.
+
+- **Chat in `mani web` (second milestone).** Conversations with any connected model, streamed word
+  by word: Markdown replies with a Copy button on code, reasoning in a closed block, images pasted
+  or dropped into the message, and `/help`, `/clear`, `/model`, `/thinking`. Each conversation
+  keeps its own provider and model, and can switch them halfway. The chat has no tools: the model
+  answers alone, and tools arrive with agents.
+
+  Conversations belong to the folder: they are saved in `<dir>/.mani/sessions`, next to the
+  agents, and `.mani/` gets its own `.gitignore` so they stay out of a project's history. A reply
+  does not depend on the browser tab: closing or reloading it mid-answer leaves the reply running,
+  and it is saved when it ends. How many recent messages the model remembers is a setting (20 by
+  default); older ones stay on screen, below a line that says so.
+
+  The WebSocket messages of `mani serve` move to `server/wire`, and `mani web` speaks the same
+  protocol. Nothing changes on the wire for existing clients.
+
+- **Agents in `mani web` (third milestone, first half).** The Agents page lists every manifest in
+  the folder and its subfolders, with its model, tools, triggers and state: ready, with problems,
+  or not valid YAML. Agents can be duplicated, renamed (file and `identity.name` together) and
+  deleted. A saved agent opens in the same workbench as a new one, without the File section
+  (rename it from the list), next to the YAML in an editable panel; fields and text follow each
+  other both ways. Saving changes only the characters
+  of the values you touched: comments, their alignment, key order, quoting and `!include` stay as
+  written. Problems are listed with their line as you type, and each leads to its field. A file
+  changed on disk reloads by itself when there are no local edits; with local edits, saving over
+  it is refused until you choose to reload or overwrite.
+
+- **Chat with an agent in `mani web` (third milestone, second half).** "+ Agent" next to the
+  message box makes an agent of the folder answer, with its model, tools, policy and limits; it can
+  be changed or removed halfway, with a line in the conversation saying so. Tool calls appear in
+  order with their results. A tool set to `ask` shows its request in the conversation, with the
+  command or path it would act on and three answers: allow once, allow for this conversation, deny.
+  "For this conversation" never touches the manifest, and other conversations with the same agent
+  still ask. A request survives a reload of the tab, and an unanswered one is denied after 10
+  minutes, as in `mani serve`. The editor has "Try in chat".
+
+  Each agent has one runtime, built on its first message and shared by its conversations; saving
+  the file replaces it, and its MCP servers close once no reply uses them. Relative paths in the
+  manifest (`workspace`, `observability.journal.path`) count from the folder `mani web` manages,
+  as if `mani run` started there, and replies land in the agent's journal with `source=web`.
+
+- **New agent in `mani web` (fourth milestone).** "New agent" on the Agents page starts from a
+  template, walks through name and model, tools, permissions and limits, shows the file with its
+  problems ("Fix" goes back to the step that owns each one), and opens a real conversation with
+  the agent before it is saved: tools and approvals work, nothing is written to disk and the
+  journal stays off. After saving, "Your agent works" opens it in the chat, in the editor or on
+  its triggers. A draft left halfway is kept in the browser and comes back on return. "Import
+  YAML" checks a pasted or chosen manifest and saves it into the editor.
+
+- **Four more `mani init` templates:** `docs`, `monitor`, `classifier` and `blank`, next to
+  `agent`. `mani init --help` lists them with what each gives you. The templates move to
+  `internal/templates`, shared by `mani init` and `mani web`.
+
+- **Runs in `mani web` (fifth milestone).** A Runs page lists the runs of every agent in the
+  folder, whatever started them: the chat, `mani run`, a trigger, a flow, `mani serve`, MCP. It
+  filters by status, agent, source and period (the filters live in the URL), loads 50 at a time,
+  and refreshes itself every 3 seconds while the tab is visible. The messages of one chat
+  conversation fold into one row. A run opens on its task, its answer, a timeline where each tool
+  call reads as one step with the answer to its "ask", the rule that blocked or masked it and a
+  preview of its output, and the limits it used against those it ran with. "Download JSON" and
+  "Copy command" give the same run to the terminal; runs of a chat open their conversation.
+  Agents that keep no journal are listed with "Turn on", which adds `observability.journal` to
+  the manifest without touching the rest of the file. The Home shows the runs of the last day.
+
+- **The journal tells the whole run.** Each run records who ran it (agent name, manifest,
+  provider, model), its task, its answer or the error that stopped it, and the limits in force
+  when it started. Tool results keep a 2 KB preview of their output, written after redaction and
+  truncation. A tool set to `ask` leaves a `permission` event with the answer it got: `allowed`,
+  `allowed_always`, `remembered`, `denied`, `expired` or `unattended`; the last three count as
+  blocked calls. `mani runs <id>` prints agent, task, answers and errors. A SQLite journal from an
+  older mani gains its new columns when it is opened; older runs read as runs of an unknown agent.
+
+- **Custom model endpoints.** A provider can be any server that speaks the OpenAI, Anthropic or
+  Ollama API: LM Studio, vLLM, llama.cpp, a company gateway. It lives in `config.json` with a
+  `type`, an optional `label`, and an optional `models` list that wins over what the server
+  reports, for endpoints that list nothing. Its key is optional and goes in `auth.json`; an
+  OpenAI-compatible endpoint without one gets no `Authorization` header. A manifest names it in
+  `identity.provider` like any other. `mani web` adds, tests and removes them from the Providers
+  page; removing one deletes it from `config.json`.
+
+### Changed
+
+- **Breaking: `mani web` without `--dir` opens `~/mani`, not the current folder.** This concerns whoever
+  already used the console from a development build, a double-clicked `mani.exe` included. Write
+  `mani web --dir .` for the current folder. Nothing is moved: if the folder you start from has agents or
+  conversations, the console says so and offers to open it. New agents now go in `agents/`; those
+  elsewhere in the folder keep working.
+
+- **Breaking: hosted MCP servers are network tools.** The tools of a server with `url` default to
+  the `network` risk level (they were `execute`). With a `policy.network.allow` list, the server's
+  host must be on it: a manifest that worked before without it now fails `mani validate`. A server
+  with `command` keeps `execute`. For library users, `mcp.Connect` uses `ServerSpec.Risk` as given:
+  a zero value is `none`, no longer `execute`.
+
+- **Breaking: `app/` is split into packages along its boundaries.** For library users, at the
+  import level only — no behaviour changes:
+
+  | Before | After |
+  |---|---|
+  | `app.RuntimeSpec`, `app.LoadManifest`, `app.DefaultSpec` | `manifest.Spec`, `manifest.Load`, `manifest.Default` |
+  | `app.FlowSpec`, `app.LoadFlow(path)` | `manifest.Flow`, `manifest.LoadFlow(path, set)` |
+  | `app.Journal`, `app.RunRecord`, `app.ListFilter`, … | `journal.Journal`, `journal.RunRecord`, `journal.ListFilter`, … |
+  | `app.NewInMemoryJournal`, `app.NewJSONLJournal`, `app.NewMultiJournal` | `journal.NewInMemory`, `journal.NewJSONL`, `journal.NewMulti` |
+  | `app.SQLiteJournal`, `app.NewSQLiteJournal` | `sqlite.Journal`, `sqlite.New` (in `journal/sqlite`) |
+  | `app.TaskQueue`, `app.NewFileQueue`, `app.NewInMemoryQueue` | `scheduler.Queue`, … (in `internal/scheduler`) |
+
+  `app/` goes from about 4,800 lines to 2,600. `StepSpec.ForEach` and `StepSpec.FromAll` are now
+  `manifest.Sources`; build one with `manifest.One("step")`.
+
+- **The built-in system prompt is short and in English.** The TUI and the agents without an
+  `identity.prompt` got a fixed one in Italian. An agent with an `output.schema` and no prompt now
+  gets it too, before the instruction about the schema.
+
+- **`limits.tool_timeout` no longer limits `delegate`.** A subagent used to be cut after 60 seconds
+  in all, waits for a permission included. The timeout still limits each tool the subagent uses;
+  `limits.max_duration` and `limits.max_iterations` bound the delegation.
+
+- **A denied host is refused before any request.** A tool set to `ask` whose host `policy.network`
+  denies no longer asks for permission first.
+
+- **Two tools with the same name stop the agent at start,** naming both sources (MCP servers,
+  built-ins, subprocess tools). Before, the last one silently won.
+
+- **Subagents follow the parent's governance.** A delegated agent runs under the same
+  `policy.tools`, `policy.rules`, `redact`, `network` and budget as its parent; before, it asked for
+  every risky tool and ignored rules and masking.
+
+- **A permission answer says why.** `app.Decision` gains `AllowRemembered`, `DenyExpired` and
+  `DenyUnattended`, so the journal can tell "nobody answered" from "no". `mani serve` and
+  `mani web` answer an expired request with `DenyExpired`, the daemon, `mani run`, the REST API and
+  the MCP server with `DenyUnattended`. A program that answers with `Deny` keeps working.
+  `journal.ListFilter` gains `Before`, a cursor for paging back in time, and `manifest.Spec`
+  gains `File`, the path `manifest.Load` read it from.
+
+- **`mani validate` lists every problem, each with its line,** instead of stopping at the first:
+
+  ```
+  mani validate: agent.yaml: 2 problems
+    line 8: tool unknown "teleport" (built-in: bash, delegate, …)
+    line 13: limits.max_duration: time: unknown unit " minutes" in duration "2 minutes"
+  ```
+
+  Behind it, `manifest.Check(data, baseDir)` returns `[]manifest.Problem` (field, line, message),
+  and `Spec.Problems()` collects what `Validate` checks. `Validate` and `Load` still return the
+  first problem, with the same wording as before.
+
+### Fixed
+
+- **Ollama tool calls have unique ids.** Every reply numbered them from `call_0`, so one conversation
+  repeated them.
+- **`policy` holds for `delete`.** The tool called itself `delete_file` at runtime, so
+  `policy.tools.delete` and a rule with `tool: delete` did nothing: `delete: ask` deleted without
+  asking. It is now `delete` everywhere, requests and journals included. `delete_file` in a policy
+  still counts, but only to restrict: with `delete_file: allow` and a stricter `default`, write
+  `delete: allow`.
+- **`context.inject: false` leaves out only `AGENTS.md`.** It also dropped `identity.prompt` and the
+  instruction about `output.schema`, so the model never saw them. An agent with that setting now
+  receives its prompt, or the built-in one if it has none: check that it still does what you expect.
+- **A subagent's tokens count once.** With `context.compaction.mode: summary` they were added twice to
+  `limits.max_tokens`, which stopped the run early.
+- **`delegate` tells the model which subagents exist.** With `capabilities.subagents`, the tool now
+  lists each declared name with its description and restricts `agent` to those names. Before, the
+  model had to guess them, and was offered an `instructions` argument that did nothing.
+- On Windows, reading, saving or deleting `config.json`, `auth.json` or a session failed when another
+  request was using the same file. It now retries for about half a second.
+
+- `journal.Multi.Get` read only the first journal: a run of an earlier process, on disk only, was
+  not found, so an approval expired at restart left its run `running`. It now tries each journal
+  in order.
+
+- A permission request for `bash`, `fetch` or a read had no preview: it now shows the input's
+  `command`, `path` or `url`, in the terminal chat and in Approvals.
+
+- Runs started from the terminal chat recorded no source; they record `tui`.
+
+- OpenAI and Anthropic streaming adapters support calls without a token callback, including
+  compaction requests. Transient retries stop after a callback has emitted partial output.
+
+- **One large tool result could break every request after it.** `read` returned a whole file and
+  `bash` a whole command output, with no limit: one `ls -R` or one big file filled a 128k-token
+  context, and from then on the provider refused each request (`HTTP 400`, context length
+  exceeded). Every tool result is now clipped at 32 KiB (`app.DefaultToolOutputLimit`, about 8k
+  tokens), keeping its start and its end around a marker that tells the model how much was cut
+  and to read less at once. It applies to manifest agents, the TUI and their subagents, and runs
+  after `policy.redact`, so a secret is masked before the cut and no half of it survives.
+- **Requests that could never succeed were sent three times.** The retry around every provider
+  retried any error, so a refused request (a context too long, a wrong key, an unknown model)
+  failed three times with growing pauses and came back as `retry: 3 failed attempts`. Only 408,
+  409, 429, 5xx and network errors are retried now, as the official OpenAI and Anthropic SDKs
+  do; any other status is reported at once, as it is. A `Retry-After` up to 60 seconds is
+  honoured, a longer one fails the request at once. Adapters return `*core.ProviderError`, so a
+  library caller can read the status too; the message text is unchanged.
+- **Images never reached the model.** `mani run --image` and the image attachments of the chat
+  were accepted and then dropped twice over: `Runtime.ExecuteIn` did not pass attachments to the
+  agent, and none of the provider adapters (Ollama, OpenAI and the ones built on it, Anthropic)
+  converted an image block into its API's format. Both are fixed: Ollama gets `images`, OpenAI a
+  `image_url` part with a data URL, Anthropic a base64 `image` block.
+- **A reloaded session had empty blocks in every message.** The session file reader sized the
+  block list and then appended to it, so each message came back with as many `nil` blocks as real
+  ones in front. This affected every session reopened in the TUI. Images are now also saved in the
+  session file instead of being dropped.
+- **A session saved before its first message kept the title "(no title)" forever.**
+
+- **`mani init` did not work.** The flag default was `agent` while the embedded template was
+  named `agents.yaml`, so the first command of every tutorial failed with
+  `unknown template "agent" (available: agents)`. A test now runs `init` with no arguments and
+  loads what it scaffolds.
+- An unknown tool in a manifest listed six built-in tools out of ten; the list is now derived
+  from the catalog, and a test keeps the two equal.
+- The `run` and `validate` command summaries did not mention flows, and `run` said "deamon". The
+  scaffolded manifest suggested a trigger of `type: cron`, which does not exist.
+- The flow log and `mani validate` printed a command's arguments joined by spaces, so
+  `--team "Small appliances"` read as two arguments. An argument with a space is now quoted.
+
 ## [0.2.0] - 2026-10-09
 
 The agent stops being something you chat with and becomes something that
@@ -416,7 +845,9 @@ A published version cannot be withdrawn from the module proxy, only marked.
 
 Use `0.1.2` or later.
 
-[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.1.5...HEAD
+[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Federicoand98/mani/releases/tag/v0.3.0
+[0.2.0]: https://github.com/Federicoand98/mani/releases/tag/v0.2.0
 [0.1.5]: https://github.com/Federicoand98/mani/releases/tag/v0.1.5
 [0.1.4]: https://github.com/Federicoand98/mani/releases/tag/v0.1.4
 [0.1.3]: https://github.com/Federicoand98/mani/releases/tag/v0.1.3

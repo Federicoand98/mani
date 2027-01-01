@@ -61,6 +61,12 @@ type ollamaRequest struct {
 	Messages []ollamaMessage `json:"messages"`
 	Tools    []ollamaTool    `json:"tools,omitempty"`
 	Stream   bool            `json:"stream"`
+	Options  *ollamaOptions  `json:"options,omitempty"`
+}
+
+type ollamaOptions struct {
+	NumCtx     int `json:"num_ctx,omitempty"`
+	NumPredict int `json:"num_predict,omitempty"`
 }
 
 type ollamaMessage struct {
@@ -88,9 +94,9 @@ type ollamaTool struct {
 }
 
 type ollamaToolFunction struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Parameters  ollamaParameters `json:"parameters"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"` // ollamaParameters, or the raw JSON Schema
 }
 
 // ollamaParameters rispecchia tool.InputSchema ma con il tag "parameters"

@@ -29,9 +29,23 @@ func convertSchema(in any) tool.InputSchema {
 	if err != nil {
 		return tool.InputSchema{Type: "object"}
 	}
+	// The model gets the server's schema untouched (Raw): the typed conversion
+	// loses anyOf, oneOf, $ref and the like, and a property it cannot type would
+	// reach the provider as "type": "", which providers reject. Raw does not
+	// depend on that conversion, which fails on valid schemas such as
+	// "type": ["string", "null"]. Only an object schema goes through as is, as
+	// MCP requires; anything else keeps the typed fallback below.
+	var top struct {
+		Type any `json:"type"`
+	}
+	var raw json.RawMessage
+	if json.Unmarshal(data, &top) == nil && top.Type == "object" {
+		raw = data
+	}
+
 	var rs rawSchema
 	if err := json.Unmarshal(data, &rs); err != nil {
-		return tool.InputSchema{Type: "object"}
+		return tool.InputSchema{Type: "object", Raw: raw}
 	}
 
 	props := map[string]tool.PropertySchema{}
@@ -42,7 +56,7 @@ func convertSchema(in any) tool.InputSchema {
 	if typ == "" {
 		typ = "object"
 	}
-	return tool.InputSchema{Type: typ, Properties: props, Required: rs.Required}
+	return tool.InputSchema{Type: typ, Properties: props, Required: rs.Required, Raw: raw}
 }
 
 func toProp(rs rawSchema) tool.PropertySchema {

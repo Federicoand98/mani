@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/Federicoand98/mani/app"
 	"github.com/Federicoand98/mani/core"
+	"github.com/Federicoand98/mani/internal/scheduler"
+	"github.com/Federicoand98/mani/manifest"
 )
 
 func runFromManifest(ctx context.Context, args []string) error {
@@ -25,13 +29,15 @@ func runFromManifest(ctx context.Context, args []string) error {
 	_ = fs.Bool("debug", false, "alias for --verbose")
 	var images stringList
 	fs.Var(&images, "image", "attach an image to the task (repeatable)")
+	var sets stringList
+	fs.Var(&sets, "set", "flow only: a parameter value, name=value (repeatable)")
 	_ = fs.Parse(args)
 
 	if *configPath == "" {
 		return usagef("--config is required")
 	}
 
-	isFlow, err := app.IsFlowFile(*configPath)
+	isFlow, err := manifest.IsFlowFile(*configPath)
 	if err != nil {
 		return usagef("%v", err)
 	}
@@ -41,14 +47,18 @@ func runFromManifest(ctx context.Context, args []string) error {
 			return usagef("--%s does not apply to a flow: it takes its records from --in or from its first step", bad)
 		}
 
-		return runFlow(ctx, *configPath, *in, *out, *limit)
+		set, err := parseSet(sets)
+		if err != nil {
+			return usagef("%v", err)
+		}
+		return runFlow(ctx, *configPath, *in, *out, *limit, set)
 	}
 
-	if bad := setFlag(fs, "in", "out", "limit"); bad != "" {
+	if bad := setFlag(fs, "in", "out", "limit", "set"); bad != "" {
 		return usagef("--%s does not apply to a manifest: it is only for flows", bad)
 	}
 
-	spec, err := app.LoadManifest(*configPath)
+	spec, err := manifest.Load(*configPath)
 	if err != nil {
 		return err
 	}
@@ -65,6 +75,41 @@ func runFromManifest(ctx context.Context, args []string) error {
 			return usagef("no --task given and no triggers in the manifest")
 		}
 
+		// one daemon per agent across mani run and mani web
+		lockPath, err := scheduler.LockPath(*configPath)
+		if err != nil {
+			return err
+		}
+		lock, err := scheduler.AcquireLock(lockPath)
+		if err != nil {
+			return fmt.Errorf("%s: %w", *configPath, err)
+		}
+		defer lock.Release()
+		// and one agent per durable queue, or two would take each other's tasks
+		if q := spec.Run.Scheduler.Path; q != "" {
+			qlock, err := scheduler.AcquireLock(filepath.Join(q, "queue.lock"))
+			var le *scheduler.LockedError
+			if errors.As(err, &le) {
+				return fmt.Errorf("%s: run.scheduler.path %s is used by another agent (pid %d): %w", *configPath, q, le.PID, scheduler.ErrLocked)
+			} else if err != nil {
+				return err
+			}
+			defer qlock.Release()
+		}
+
+		ctx, stop := context.WithCancel(ctx)
+		defer stop()
+		lost := make(chan struct{})
+		go func() {
+			select {
+			case <-lock.Lost():
+				close(lost)
+				slog.Error("[daemon]: lock lost to another mani process, stopping", "lock", lockPath)
+				stop()
+			case <-ctx.Done():
+			}
+		}()
+
 		var opts []app.DaemonOption
 		if *insecure {
 			opts = append(opts, app.AllowInsecureWebhook())
@@ -76,7 +121,13 @@ func runFromManifest(ctx context.Context, args []string) error {
 		}
 		slog.Info("[daemon]: starting", "triggers", len(spec.Run.Triggers))
 		d.Run(ctx) // bloccante finché ctx non è cancellato
-		return nil
+		select {
+		case <-lost:
+			// a failure, not a clean stop: a supervisor must see it
+			return fmt.Errorf("%s: lost the lock: %w", *configPath, scheduler.ErrLocked)
+		default:
+			return nil
+		}
 	}
 
 	var attachments []core.ContentBlock
