@@ -60,3 +60,23 @@ func TestWebFolder(t *testing.T) {
 		})
 	}
 }
+
+func TestWebAddress(t *testing.T) {
+	for _, tc := range []struct {
+		addr, public string
+		want         string // the public origin
+		wantErr      string
+	}{
+		{addr: "127.0.0.1:7878"},
+		{addr: "0.0.0.0:7878", wantErr: "--public-url"},
+		{addr: ":7878", wantErr: "--public-url"},
+		{addr: "127.0.0.1:7878", public: "https://mani.example", want: "https://mani.example"},
+		{addr: "0.0.0.0:7878", public: "https://mani.example/", want: "https://mani.example"},
+		{addr: "0.0.0.0:7878", public: "http://mani.example", wantErr: "https"},
+	} {
+		got, err := webAddress(tc.addr, tc.public)
+		if got != tc.want || (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+			t.Errorf("webAddress(%q, %q) = %q, %v; want %q, error with %q", tc.addr, tc.public, got, err, tc.want, tc.wantErr)
+		}
+	}
+}

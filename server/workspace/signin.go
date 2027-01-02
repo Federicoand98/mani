@@ -96,7 +96,7 @@ func (s *Server) handleConnectMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	reg, err := mcp.RegisterWithClient(ctx, server.URL, callbackURL(r.Host), in.ClientID, in.ClientSecret)
+	reg, err := mcp.RegisterWithClient(ctx, server.URL, s.callbackURL(r.Host), in.ClientID, in.ClientSecret)
 	if err != nil {
 		writeJSON(w, http.StatusOK, MCPConnectResult{Error: err.Error(), NeedsClient: errors.Is(err, mcp.ErrNeedsClient)})
 		return
@@ -106,9 +106,13 @@ func (s *Server) handleConnectMCP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, MCPConnectResult{ID: id, AuthURL: reg.AuthURL(id, verifier)})
 }
 
-// callbackURL is the redirect on 127.0.0.1 at the port the console answers on;
-// on ::1 when the console was opened there (mani web --addr [::1]:PORT).
-func callbackURL(hostport string) string {
+// callbackURL is the redirect on the public URL or, without one, on 127.0.0.1 at
+// the port the console answers on; on ::1 when the console was opened there
+// (mani web --addr [::1]:PORT).
+func (sh *shared) callbackURL(hostport string) string {
+	if sh.public != "" {
+		return sh.public + "/oauth/callback"
+	}
 	host, port := "127.0.0.1", "80"
 	if h, p, err := net.SplitHostPort(hostport); err == nil {
 		port = p

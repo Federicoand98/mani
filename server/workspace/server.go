@@ -6,6 +6,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -26,6 +27,9 @@ type Options struct {
 	Version   string
 	Assets    fs.FS // the built console; without index.html a placeholder page is served
 	Token     string
+	// PublicURL, from ParsePublicURL, is the only address that gets an answer;
+	// "" means this machine only.
+	PublicURL string
 	// OnLogin is called when the token is spent, with the one that replaces it,
 	// so the command can print a link for another browser.
 	OnLogin func(next string)
@@ -44,6 +48,7 @@ type Server struct {
 // shared is what does not depend on the folder, and outlives a change of it.
 type shared struct {
 	auth    *sessions
+	public  string     // Options.PublicURL
 	mu      sync.Mutex // serialises writes to config.json, auth.json and the manifests
 	device  deviceFlow
 	signIns signIns
@@ -55,7 +60,14 @@ type shared struct {
 }
 
 func newShared(opt Options) *shared {
-	return &shared{auth: newSessions(opt.Token, opt.OnLogin), pickFolder: desktopFolderPicker().pick}
+	sh := &shared{auth: newSessions(opt.Token, opt.OnLogin), public: opt.PublicURL, pickFolder: desktopFolderPicker().pick}
+	if sh.public != "" {
+		sh.auth.secure = true
+		sh.pickFolder = func(context.Context, string) (string, bool, error) {
+			return "", false, fmt.Errorf("%w: the dialog would open on the computer running mani.", errFolderUnavailable)
+		}
+	}
+	return sh
 }
 
 func New(opt Options) *Server { return newServer(opt, newShared(opt)) }
@@ -137,7 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /oauth/callback", s.handleOAuthCallback)
 	mux.HandleFunc("/", s.handleStatic)
 
-	return hostCheck(securityHeaders(mux))
+	return s.hostCheck(securityHeaders(mux))
 }
 
 // StartDaemons runs the trigger daemons of the folder's agents until Close.
@@ -156,7 +168,7 @@ func (s *Server) Close() {
 
 // api registers an endpoint that needs a signed-in browser.
 func (s *Server) api(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
-	mux.Handle(pattern, s.auth.require(sameOrigin(h)))
+	mux.Handle(pattern, s.auth.require(s.sameOrigin(h)))
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

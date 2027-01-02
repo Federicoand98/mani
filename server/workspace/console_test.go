@@ -438,6 +438,38 @@ func TestConsole_TheFolderEndpointsAreProtected(t *testing.T) {
 	}
 }
 
+// M9.5: the whole console holds to the public name, and the folder a page asks
+// for is compared only for a browser that is signed in: the answer would
+// confirm the path to anyone.
+func TestConsole_PublicURLComesBeforeTheFolder(t *testing.T) {
+	c := NewConsole(Options{Dir: t.TempDir(), Home: t.TempDir(), Assets: assets, Token: "tok", PublicURL: "https://mani.example"})
+	t.Cleanup(c.Close)
+	get := func(host, path string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "http://"+host+path, nil)
+		for _, ck := range cookies {
+			r.AddCookie(ck)
+		}
+		w := httptest.NewRecorder()
+		c.Handler().ServeHTTP(w, r)
+		return w
+	}
+	cookies := get("mani.example", "/?t=tok").Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure {
+		t.Fatalf("login: cookies %v, want one, Secure", cookies)
+	}
+	for _, path := range []string{"/", "/api/folders/active", "/api/agents?folder=/other"} {
+		if w := get("127.0.0.1:7878", path, cookies...); w.Code != http.StatusForbidden {
+			t.Errorf("%s on the local address: %d, want 403", path, w.Code)
+		}
+	}
+	if w := get("mani.example", "/api/agents?folder=/other"); w.Code != http.StatusUnauthorized {
+		t.Errorf("another folder, not signed in: %d, want 401", w.Code)
+	}
+	if w := get("mani.example", "/api/agents?folder=/other", cookies...); w.Code != http.StatusPreconditionFailed {
+		t.Errorf("another folder, signed in: %d, want 412", w.Code)
+	}
+}
+
 func TestEnsureHome(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "mani")

@@ -140,6 +140,82 @@ func TestHostCheck_RefusesAForeignHost(t *testing.T) {
 	}
 }
 
+// M9.5: with a public URL the console answers to that name alone, and its
+// cookie travels only over HTTPS.
+func TestPublicURL(t *testing.T) {
+	f := newFixture(t)
+	srv := New(Options{Dir: f.dir, Assets: assets, Token: "tok", PublicURL: "https://mani.example"})
+	t.Cleanup(srv.Close)
+	f.h = srv.Handler()
+
+	w := f.raw(httptest.NewRequest("GET", "http://mani.example/?t=tok", nil))
+	if w.Code != http.StatusSeeOther || len(w.Result().Cookies()) != 1 {
+		t.Fatalf("login on the public name: %d %s", w.Code, w.Body.String())
+	}
+	f.cookie = w.Result().Cookies()[0]
+	if !f.cookie.Secure || !f.cookie.HttpOnly || f.cookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie %+v must be Secure, HttpOnly and SameSite=Strict", f.cookie)
+	}
+
+	for _, tc := range []struct {
+		host, origin string
+		want         int
+	}{
+		{"mani.example", "https://mani.example", http.StatusNotFound}, // let through: no such conversation
+		{"MANI.example", "", http.StatusNotFound},
+		{"mani.example", "http://mani.example", http.StatusForbidden},
+		{"mani.example", "https://evil.example", http.StatusForbidden},
+		{host, "", http.StatusForbidden},
+		{"localhost:7878", "", http.StatusForbidden},
+		{"mani.example.evil.example", "", http.StatusForbidden},
+		{"mani.example:8443", "", http.StatusForbidden},
+	} {
+		r := httptest.NewRequest("DELETE", "http://"+tc.host+"/api/conversations/none", nil)
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		r.AddCookie(f.cookie)
+		if w := f.raw(r); w.Code != tc.want {
+			t.Errorf("Host %s, Origin %q: %d, want %d", tc.host, tc.origin, w.Code, tc.want)
+		}
+	}
+
+	if got := srv.callbackURL("mani.example"); got != "https://mani.example/oauth/callback" {
+		t.Errorf("MCP sign-in comes back to %s", got)
+	}
+
+	// The dialog would open on the computer running mani, not on the one in use.
+	r := httptest.NewRequest("POST", "http://mani.example/api/folders/pick", strings.NewReader(`{"path":"."}`))
+	r.AddCookie(f.cookie)
+	if w := f.raw(r); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("native folder dialog: %d %s, want 503", w.Code, w.Body.String())
+	}
+}
+
+func TestParsePublicURL(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://mani.example":            "https://mani.example",
+		"https://Mani.Example:443/":       "https://mani.example",
+		"https://mani.example:8443":       "https://mani.example:8443",
+		"http://mani.example":             "",
+		"mani.example":                    "",
+		"https://":                        "",
+		"https://:443":                    "",
+		"https://mani.example:":           "",
+		"https://mani.example/mani":       "",
+		"https://mani.example?a=b":        "",
+		"https://mani.example#a":          "",
+		"https://me:pw@mani.example":      "",
+		"https://*.example":               "",
+		"https://mani.citt\u00e0.example": "", // browsers send the xn-- form
+	} {
+		got, err := ParsePublicURL(raw)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("ParsePublicURL(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+}
+
 func TestSameOrigin_RefusesACrossOriginWrite(t *testing.T) {
 	f := newFixture(t)
 	r := httptest.NewRequest("DELETE", "http://"+host+"/api/providers/openai", nil)

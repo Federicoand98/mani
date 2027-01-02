@@ -9,6 +9,14 @@ While the version is `0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+### Added
+
+- **`mani web --public-url https://mani.example.com`: the console from another device**, behind a proxy
+  that speaks HTTPS. mani then answers only to that name, WebSockets included, and marks the session
+  cookie `Secure`; only with this option does `--addr` accept an address that is not loopback. The
+  one-time link and the return from an MCP sign-in use the public address, and the native folder dialog
+  is off. Without the option nothing changes.
+
 ## [0.3.0] - 2027-01-01
 
 mani gets a console in the browser. `mani web` builds, tries, runs and schedules agents, shows what

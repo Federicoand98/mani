@@ -21,7 +21,8 @@ import (
 func runWeb(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("web", flag.ExitOnError)
 	dir := fs.String("dir", "", "the folder the console manages (default ~/mani, created when missing)")
-	addr := fs.String("addr", "127.0.0.1:7878", "listen address, loopback only")
+	addr := fs.String("addr", "127.0.0.1:7878", "listen address; loopback only, unless --public-url is set")
+	publicURL := fs.String("public-url", "", "the https address of a proxy in front of mani; the console then answers only to that name")
 	noOpen := fs.Bool("no-open", false, "print the link without opening the browser")
 	_ = fs.Bool("verbose", false, "logs to stderr")
 	_ = fs.Bool("debug", false, "alias for --verbose")
@@ -30,8 +31,9 @@ func runWeb(ctx context.Context, args []string) error {
 	if fs.NArg() > 0 {
 		return usagef("unexpected argument %q (the folder goes in --dir)", fs.Arg(0))
 	}
-	if !workspace.IsLoopbackHost(*addr) {
-		return usagef("--addr %s: mani web listens only on this machine (127.0.0.1, localhost or ::1)", *addr)
+	public, err := webAddress(*addr, *publicURL)
+	if err != nil {
+		return usagef("%v", err)
 	}
 	folder, home, startedIn, err := webFolder(*dir)
 	if err != nil {
@@ -43,6 +45,10 @@ func runWeb(ctx context.Context, args []string) error {
 		return fmt.Errorf("cannot listen on %s: %w; is another mani web running? Use --addr to pick another port", *addr, err)
 	}
 	base := "http://" + ln.Addr().String()
+	if public != "" {
+		fmt.Fprintf(os.Stderr, "mani web: listening on %s for %s\n", base, public)
+		base = public
+	}
 	link := func(token string) string { return base + "/?t=" + token }
 
 	token := workspace.RandomToken()
@@ -53,6 +59,7 @@ func runWeb(ctx context.Context, args []string) error {
 		Version:   webVersion(),
 		Assets:    web.Assets(),
 		Token:     token,
+		PublicURL: public,
 		OnLogin: func(next string) {
 			fmt.Fprintf(os.Stderr, "mani web: browser signed in. Link for another browser:\n  %s\n", link(next))
 		},
@@ -79,6 +86,22 @@ func runWeb(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// webAddress checks --addr and --public-url, and returns the public URL as
+// workspace.Options wants it. Only a public URL lets mani listen to other machines.
+func webAddress(addr, publicURL string) (string, error) {
+	if publicURL == "" {
+		if !workspace.IsLoopbackHost(addr) {
+			return "", fmt.Errorf("--addr %s: without --public-url, mani web listens only on this machine (127.0.0.1, localhost or ::1)", addr)
+		}
+		return "", nil
+	}
+	public, err := workspace.ParsePublicURL(publicURL)
+	if err != nil {
+		return "", fmt.Errorf("--public-url %s: %w", publicURL, err)
+	}
+	return public, nil
 }
 
 // webFolder is the folder the console starts on: the one of --dir, else Home,
