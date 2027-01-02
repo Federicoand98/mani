@@ -135,7 +135,8 @@ Opens the console in the browser for the agents of a folder.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--dir PATH` | `~/mani` | the folder the console manages |
-| `--addr HOST:PORT` | `127.0.0.1:7878` | listen address; loopback only |
+| `--addr HOST:PORT` | `127.0.0.1:7878` | listen address; loopback only, unless `--public-url` is set |
+| `--public-url URL` | | the `https` address of a proxy in front of mani, to use the console [from another device](#from-another-device) |
 | `--no-open` | `false` | print the link without opening a browser |
 | `--verbose` | `false` | logs to stderr |
 
@@ -155,9 +156,8 @@ one, or **Open folder**. One folder is active at a time. Leaving it stops its sc
 reply being written, after a dialog that says how many; the schedules start again when you come back.
 The recent folders are kept in `~/mani/.mani/folders.json`, and the next `mani web` opens Home again.
 
-Any address that is not this machine (`127.0.0.1`, `localhost`, `::1`) is a usage error: the
-console drives agents that can run commands, and it is not meant to be reachable from the
-network.
+Without `--public-url`, an `--addr` that is not this machine (`127.0.0.1`, `localhost`, `::1`) is a
+usage error: the console drives agents that can run commands.
 
 Each start prints a link with a one-time token. The first browser to open it gets a session
 cookie, the token is replaced, and mani prints a fresh link for another browser. Without the
@@ -169,6 +169,37 @@ Conversations started in the console are saved in `<dir>/.mani/sessions`, one JS
 The first one creates `<dir>/.mani/.gitignore`, so they stay out of git without touching the
 project's own ignore file. A reply in progress keeps running when the browser tab closes, and
 stopping `mani web` stops it and saves what was written.
+
+### From another device
+
+Put a proxy that speaks HTTPS in front of mani, and tell mani the address people type:
+
+```bash
+mani web --public-url https://mani.example.com --no-open
+```
+
+```text
+# Caddyfile, on the same machine
+mani.example.com {
+	reverse_proxy 127.0.0.1:7878
+}
+```
+
+- mani answers only to that name, pages and WebSockets alike. Every other one gets a `403`, and that
+  includes `127.0.0.1` on the machine itself.
+- The session cookie is sent over HTTPS only. mani does not speak HTTPS: the proxy does.
+- The proxy must pass on the `Host` it receives, and WebSockets. Caddy does both on its own; nginx needs
+  `proxy_set_header Host $http_host;`, `proxy_http_version 1.1;`, the `Upgrade` and `Connection` headers, and
+  `proxy_read_timeout 1h;`, or it closes a chat that is silent for a minute.
+- The URL is `https://`, one name and an optional port. mani answers at its root, not under a path.
+- The one-time link works as usual, and points at the public address. Whoever opens it first is signed in,
+  and can do what you can: run agents and commands on that machine.
+- Leave `--addr` on `127.0.0.1` when the proxy is on the same machine. With the proxy elsewhere, pass for
+  example `--addr 0.0.0.0:7878`, and let only the proxy reach that port: between the two there is no
+  encryption.
+- **Browse** is off, because its dialog would open on the computer running mani. Type the folder's path.
+- Hosted MCP servers send you back to `https://mani.example.com/oauth/callback` after the sign-in. If you
+  registered the client yourself, add that address to it.
 
 ### Who answers in the chat
 

@@ -449,6 +449,32 @@ func TestChat_ForeignOriginCannotOpenTheSocket(t *testing.T) {
 	}
 }
 
+// M9.5: the socket answers to the public name alone, like the rest of the API.
+func TestChat_PublicURLHoldsForTheSocket(t *testing.T) {
+	e := newChatEnv(t)
+	c := e.create()
+	e.srv.public = "https://mani.example"
+	dial := func(host, origin string) error {
+		conn, _, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(e.base, "http")+"/api/conversations/"+c.ID+"/ws",
+			&websocket.DialOptions{Host: host, HTTPHeader: http.Header{"Cookie": {e.cookie}, "Origin": {origin}}})
+		if err == nil {
+			conn.CloseNow()
+		}
+		return err
+	}
+	if err := dial("mani.example", "https://mani.example"); err != nil {
+		t.Errorf("the public name was refused: %v", err)
+	}
+	for _, origin := range []string{"https://evil.example", "http://mani.example"} {
+		if dial("mani.example", origin) == nil {
+			t.Errorf("Origin %s opened the socket", origin)
+		}
+	}
+	if dial("", e.base) == nil {
+		t.Error("the local address opened the socket")
+	}
+}
+
 func TestChat_RenameSwitchModelAndDelete(t *testing.T) {
 	e := newChatEnv(t)
 	c := e.create()

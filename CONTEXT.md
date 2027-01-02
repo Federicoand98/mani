@@ -229,6 +229,29 @@ pending/in_progress/done). It is **model-owned** — the model writes and update
 know it: it is orchestration (tool + hook in `app`).
 _Avoid_: Tasks, Steps (those are the entries), Workflow.
 
+**Flow**:
+A YAML file, told apart by its top-level `flow:` key, that wires Manifests and commands into a list of
+**Steps**: which ones run, on what data, in which order. It has no behaviour of its own, and a Step
+reads only the Steps above it, so a cycle cannot be written.
+_Avoid_: Workflow, Pipeline, Graph.
+
+**Step**:
+One entry of a Flow: an Agent or a command, and what it reads. It runs once per Record (`for_each`)
+or once over all of them (`from_all`). Distinct from the steps of a `Plan`.
+_Avoid_: Node, Stage, Job.
+
+**Record**:
+What travels between Steps: a JSON object with an `id`, a payload (`task` or `result`) and the fields
+its producer attached. Each one is a file in the folder of its Step; one newer than what it was made
+from is not made again.
+_Avoid_: Item, Row (that is a line of the input), Message.
+
+**Execution**:
+One start of a Flow, until it ends, fails or is stopped. It contains many Runs, one for each time an
+Agent works. Executions of the same Flow with the same parameters share one folder of Records, which is
+what lets the next one resume.
+_Avoid_: Flow run (a Run belongs to an Agent), Job, Batch.
+
 **Session Store**:
 The port that saves, loads, lists and deletes `Session`s. Lives in `session/`; it has an
 in-memory adapter and a file one (one JSON per session). `core` does not know it: serialization

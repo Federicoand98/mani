@@ -426,8 +426,8 @@ func toDelegation(d session.Delegation) *Delegation {
 }
 
 // handleChatSocket carries one conversation: input and cancel in, the reply out.
-// The cookie was checked by s.api; websocket.Accept refuses an Origin that is
-// not this host, which is what stops another site from opening it.
+// The cookie and the Origin were checked by s.api, which is what stops another
+// site from opening it.
 func (s *Server) handleChatSocket(w http.ResponseWriter, r *http.Request) {
 	sess, st, ok := s.conversation(w, r)
 	if !ok {
