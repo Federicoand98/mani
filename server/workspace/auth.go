@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -21,6 +23,7 @@ type sessions struct {
 	token   string
 	ids     map[string]bool
 	onLogin func(next string)
+	secure  bool // the cookie travels only over HTTPS
 }
 
 func newSessions(token string, onLogin func(string)) *sessions {
@@ -92,6 +95,7 @@ func (s *sessions) login(w http.ResponseWriter, r *http.Request) bool {
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   s.secure,
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   30 * 24 * 3600,
 	})
@@ -102,12 +106,34 @@ func (s *sessions) login(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// hostCheck answers only to loopback names. A page on another site can make the
-// browser resolve its own domain to 127.0.0.1 (DNS rebinding); the Host header
-// still carries that domain, and is refused here.
-func hostCheck(next http.Handler) http.Handler {
+// ParsePublicURL checks the address of --public-url and returns it as a browser
+// writes it in Origin: https, the name, and the port unless it is 443.
+func ParsePublicURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.HasSuffix(u.Host, ":"):
+		return "", errors.New("write it as https://mani.example.com")
+	case u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "":
+		return "", errors.New("only https:// and a name, with no path: mani answers at the root of its address")
+	case strings.Contains(u.Host, "*") || strings.ContainsFunc(u.Host, func(r rune) bool { return r > 127 }):
+		return "", errors.New("write one exact name, in the xn-- form when it has accents")
+	}
+	return "https://" + strings.TrimSuffix(strings.ToLower(u.Host), ":443"), nil
+}
+
+// hostCheck answers only to the public name or, without one, to loopback names.
+// A page on another site can make the browser resolve its own domain to
+// 127.0.0.1 (DNS rebinding); the Host header still carries that domain, and is
+// refused here.
+func (sh *shared) hostCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !IsLoopbackHost(r.Host) {
+		if sh.public != "" {
+			if !strings.EqualFold("https://"+r.Host, sh.public) {
+				http.Error(w, "mani web answers only on its public URL, and this request is for "+strconv.Quote(r.Host)+
+					". A proxy must pass on the Host it receives.", http.StatusForbidden)
+				return
+			}
+		} else if !IsLoopbackHost(r.Host) {
 			http.Error(w, "mani web answers only on localhost", http.StatusForbidden)
 			return
 		}
@@ -130,14 +156,14 @@ func IsLoopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// sameOrigin refuses a state-changing request sent by another origin. The
-// SameSite cookie already stops most of them; this covers the rest.
-func sameOrigin(next http.Handler) http.Handler {
+// sameOrigin refuses a state-changing request, or a WebSocket, of another
+// origin. The SameSite cookie already stops most of them; this covers the rest.
+func (sh *shared) sameOrigin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || r.Header.Get("Upgrade") != "" {
 			if o := r.Header.Get("Origin"); o != "" {
 				u, err := url.Parse(o)
-				if err != nil || u.Host != r.Host {
+				if err != nil || u.Host != r.Host || sh.public != "" && o != sh.public {
 					writeError(w, http.StatusForbidden, "cross-origin request refused")
 					return
 				}

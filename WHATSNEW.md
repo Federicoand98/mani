@@ -4,6 +4,13 @@ Notes for the people who use mani, newest first. The full list of changes is in 
 
 ## Unreleased
 
+## 0.4.0
+
+- **Use the console from another device.** If you have your own domain, start mani with
+  `--public-url` and its address, and open the console from your phone or another computer over a
+  secure connection. mani answers only at that address. Without the option, it stays on this
+  computer, as before.
+
 ## 0.3.0
 
 - **A console in your browser.** Run `mani web`, or double-click `mani.exe` on Windows, and it

@@ -44,12 +44,12 @@ func NewConsole(opt Options) *Console {
 
 	mux := http.NewServeMux()
 	api := func(pattern string, h http.HandlerFunc) {
-		mux.Handle(pattern, c.shared.auth.require(sameOrigin(h)))
+		mux.Handle(pattern, c.shared.auth.require(c.shared.sameOrigin(h)))
 	}
 	api("GET /api/folders/active", c.handleActiveFolder)
 	api("POST /api/folders/open", c.handleOpenFolder)
 	api("POST /api/folders/dismiss", c.handleDismissFound)
-	c.mux = hostCheck(securityHeaders(mux))
+	c.mux = securityHeaders(mux)
 	return c
 }
 
@@ -75,15 +75,15 @@ func (c *Console) Close() {
 	}
 }
 
-func (c *Console) Handler() http.Handler { return http.HandlerFunc(c.serve) }
+func (c *Console) Handler() http.Handler { return c.shared.hostCheck(http.HandlerFunc(c.serve)) }
 
 func (c *Console) serve(w http.ResponseWriter, r *http.Request) {
 	a := c.active.Load() // once: the folder checked is the one that answers
 	switch r.URL.Path {
 	case "/api/health", "/api/folders/active": // how a page learns that the folder changed
 	default:
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
-			break
+		if !strings.HasPrefix(r.URL.Path, "/api/") || !c.shared.auth.valid(r) {
+			break // not signed in: the route answers 401, and the folder's path is not confirmed
 		}
 		dir, err := url.PathUnescape(r.Header.Get(folderHeader))
 		if dir == "" && err == nil {

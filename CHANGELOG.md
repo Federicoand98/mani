@@ -9,6 +9,18 @@ While the version is `0.x`, breaking changes may land in any minor release.
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-02
+
+The browser console can be used from another device, behind a proxy that speaks HTTPS.
+
+### Added
+
+- **`mani web --public-url https://mani.example.com`: the console from another device**, behind a proxy
+  that speaks HTTPS. mani then answers only to that name, WebSockets included, and marks the session
+  cookie `Secure`; only with this option does `--addr` accept an address that is not loopback. The
+  one-time link and the return from an MCP sign-in use the public address, and the native folder dialog
+  is off. Without the option nothing changes.
+
 ## [0.3.0] - 2027-01-01
 
 mani gets a console in the browser. `mani web` builds, tries, runs and schedules agents, shows what
@@ -845,7 +857,8 @@ A published version cannot be withdrawn from the module proxy, only marked.
 
 Use `0.1.2` or later.
 
-[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Federicoand98/mani/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Federicoand98/mani/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Federicoand98/mani/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Federicoand98/mani/releases/tag/v0.2.0
 [0.1.5]: https://github.com/Federicoand98/mani/releases/tag/v0.1.5
